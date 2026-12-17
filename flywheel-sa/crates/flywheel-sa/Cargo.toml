@@ -1,0 +1,12 @@
+[package]
+name = "flywheel-sa"
+description = "FlywheelSA .asi plugin for GTA: San Andreas (PC 1.0 US)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flywheel-drivetrain.workspace = true

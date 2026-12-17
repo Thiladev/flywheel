@@ -1,0 +1,4 @@
+[toolchain]
+channel = "stable"
+# GTA San Andreas 1.0 is a 32-bit Windows executable.
+targets = ["i686-pc-windows-msvc"]

@@ -1,0 +1,8 @@
+[package]
+name = "flywheel-drivetrain"
+description = "Game-agnostic engine, clutch and gearbox simulation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
