@@ -6,16 +6,14 @@ Realistic engine and drivetrain simulation mods for the GTA games: engine, clutc
 
 | Project | Game | Status |
 |---|---|---|
-| [FlywheelSA](flywheel-sa/) | GTA: San Andreas (PC 1.0 US) | Early setup |
+| [FlywheelSA](crates/flywheel-sa/) | GTA: San Andreas (PC 1.0 US) | Early setup |
 
 ## Layout
 
 ```
-core/            game-agnostic crates shared by every game
-  drivetrain/    engine, clutch and gearbox simulation (flywheel-drivetrain)
-flywheel-sa/     GTA: San Andreas mod
-  crates/
-    flywheel-sa/ the .asi plugin loaded by the game
+crates/
+  flywheel-drivetrain/   engine, clutch and gearbox simulation, shared by every game
+  flywheel-sa/           GTA: San Andreas .asi plugin
 ```
 
-Each game gets its own `flywheel-<game>/` folder. Shared logic lives in `core/`.
+Crates for a game are prefixed with its short name (`flywheel-sa-*`). Shared crates have no game prefix.

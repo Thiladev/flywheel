@@ -1,9 +1,6 @@
 [workspace]
 resolver = "3"
-members = [
-    "core/*",
-    "flywheel-sa/crates/*",
-]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,4 +8,4 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-flywheel-drivetrain = { path = "core/drivetrain" }
+flywheel-drivetrain = { path = "crates/flywheel-drivetrain" }
