@@ -61,7 +61,25 @@ float cTransmission::CalculateDriveAcceleration(
 
 - **Finding the car:** the hook's `this` is the shared transmission, not the car. `currentGear` points into the car, so the car is at `(u8*)&currentGear - 0x4B4`. Compare that with `FindPlayerVehicle()` to pick out the player's car.
 - **Units:** game velocity is metres per 1/50 s, so m/s = `velocity * 50`. The returned value is a velocity change for this step: the stock code multiplies by `CTimer::ms_fTimeStep`, and the caller divides by `m_fVelocityFrequency`.
-- **Bikes:** only `CAutomobile` calls this function in gta-reversed. How bikes and quads get their drive force still needs looking into (phase 9).
+- **Bikes:** in gta-reversed, only `CAutomobile` calls this function. `CBike::ProcessControl` (`0x6B9250`) isn't reverse-engineered yet, so whether bikes use it too is checked in game (phase 2).
+
+## Vehicle kinds
+
+| Class | Includes | Goes through the hook? | Plan |
+|---|---|---|---|
+| `CAutomobile` | Cars, vans, trucks, buses | Yes | Main target |
+| `CQuadBike`, `CMonsterTruck` | Quads, monster trucks | Yes (subclasses of `CAutomobile`) | Covered by the same hook |
+| `CTrailer` | Trailers | Subclass of `CAutomobile`, no engine | Skip |
+| `CPlane`, `CHeli` | Aircraft | Subclasses of `CAutomobile`, but the transmission is skipped for them | Skip |
+| `CBike` | Motorbikes | Unknown | Check in phase 2, support in phase 9 |
+| `CBmx` | BMX | Pedal-powered | Skip |
+| `CBoat` | Boats | Separate code and handling data | Maybe later, with a simpler engine-plus-propeller model |
+| `CTrain` | Trains | Track-bound | Skip |
+
+Most differences between vehicles are just parameters of the same model (a sportbike is a light, high-revving engine with a sequential box; a bus is a heavy diesel with an automatic). Only two parts come in different types:
+
+- **Power source:** combustion engine (idle, stalling, clutch) or electric motor (flat torque then constant power, no clutch, no stall). SA marks electric vehicles with engine type `E`.
+- **Gearbox:** manual H-pattern, sequential, automatic, or single-speed.
 
 ## Phases
 
@@ -90,19 +108,24 @@ Each phase ends with something you can check, either in tests or in game.
 - Hook `CalculateDriveAcceleration` and pass through to the original.
 - For the player's car only, log gas, brake, gear, speed (km/h), returned acceleration, timestep, model ID, mass, and the stock handling values (gear count, max speed, engine acceleration, inertia, drive type).
 - A small on-screen debug overlay with the same values.
+- Ride a motorbike and check whether the hook fires for it (the car recovered from `currentGear` will be a `CBike`).
+- Measure SA's own air resistance: coast down from top speed with no throttle and log the deceleration. Our top speed will come from engine power versus this drag, so it has to be known before phase 4.
 
-**Done when:** driving a few cars produces logs that explain how the stock values map to acceleration, written down in `docs/`.
+**Done when:** driving a few cars produces logs that explain how the stock values map to acceleration, written down in `docs/`, and we know whether bikes use the hook.
 
 ### Phase 3: Drivetrain simulation (`flywheel-drivetrain`)
 
 Built and tested entirely on Linux, no game needed.
 
-- **Engine:** torque curve (RPM → Nm, interpolated), flywheel inertia, internal friction and engine braking, idle controller, rev limiter, stalling below a minimum RPM, starter.
+- **Power source**, two kinds behind one interface:
+  - combustion engine: torque curve (RPM → Nm, interpolated), flywheel inertia, internal friction and engine braking, idle controller, rev limiter, stalling below a minimum RPM, starter;
+  - electric motor: flat torque up to a base speed, then constant power, regenerative braking off throttle, no idle or stall.
 - **Clutch:** pedal → engagement curve → torque capacity. Locks when the torque needed to match speeds is within capacity, otherwise slips. This is what makes a manual feel right.
 - **Gearbox:** ratios, reverse, neutral, final drive, efficiency. Variants behind one interface:
   - manual H-pattern (any gear from neutral),
   - sequential (up and down only),
-  - automatic (shift schedule by RPM and throttle, torque converter instead of a clutch).
+  - automatic (shift schedule by RPM and throttle, torque converter instead of a clutch),
+  - single-speed (electric).
 - **Differential:** split torque for front, rear or all-wheel drive.
 - **Stepping:** fixed internal sub-step (around 1 kHz) whatever the game's frame time, to keep the clutch stable.
 - **Tests:** idle holds steady, free rev hits the limiter, stalling in gear at zero speed, clutch locks at matching speeds, neutral sends no torque, engine braking off throttle, reverse sends negative torque, automatic shifts at the right RPM.
@@ -131,11 +154,22 @@ Built and tested entirely on Linux, no game needed.
 
 ### Phase 6: Per-vehicle configuration
 
-- `config/vehicles/*.toml`, keyed by model name: torque curve, ratios, final drive, clutch, gearbox type, wheel radius.
-- Cars without a file get values derived from their stock handling (gear count, top speed, engine acceleration, mass, engine and drive type), so every car works from day one.
+`handling.cfg` isn't enough on its own. It has mass (kg), gear count, top speed, drive type (F/R/4), engine type (P/D/E), drag, traction and flags (bike, van, bus, big, street racer, 1st/2nd-gear boost). `fEngineAcceleration` and `fEngineInertia` are abstract tuning values, not physical ones. It has no torque curve, power, idle or redline, gear ratios, final drive, clutch strength, or manual/automatic choice. Wheel radius comes from `vehicles.ide` (wheel scale), not `handling.cfg`.
+
+Configuration therefore comes in three layers, each overriding the one before:
+
+1. **Derived from the game's data**, so every vehicle works, including ones added or changed by other mods:
+   - torque curve shape from engine type (petrol peaks high, diesel has strong low-end torque, electric is flat);
+   - engine strength chosen so first-gear wheel force matches the stock force (`fEngineAcceleration` × SA's gear multipliers × mass), keeping each car's stock character;
+   - gear ratios set so top gear reaches redline at the stock top speed (using the wheel radius), with intermediate gears spaced geometrically;
+   - engine inertia scaled from `fEngineInertia`;
+   - default gearbox from the flags: bikes get sequential, buses, vans and big vehicles get automatic, everything else manual.
+2. **Archetype presets** (`muscle-v8`, `jdm-i4-turbo`, `diesel-truck`, `sportbike`, `ev`, …) that a vehicle can point to for a realistic curve without full tuning.
+3. **Per-model files** in `config/vehicles/*.toml`, keyed by model name (`infernus`, `sultan`), overriding any value: torque curve, ratios, final drive, clutch, gearbox type, wheel radius.
+
 - Reload while driving: watch the files with `notify` and apply changes immediately.
 
-**Done when:** editing a TOML file while driving changes the car within a second.
+**Done when:** every stock car drives sensibly on derived values alone, and editing a TOML file while driving changes the car within a second.
 
 ### Phase 7: Engine sound
 
@@ -155,7 +189,7 @@ Two options; try the first, fall back to the second if it sounds bad:
 
 ### Phase 9: Coverage and release
 
-- Bikes and quads: find their drive-force path and hook it.
+- Bikes: if phase 2 showed they don't use the hook, reverse `CBike::ProcessControl` (`0x6B9250`) enough to find their drive-force path and hook that. Quads and monster trucks already go through the main hook; check they behave.
 - Check behaviour with cheats, nitro, damaged engines, water, and cars with special handling (monster trucks, the Vortex).
 - Default configs for the most-driven cars.
 - Packaging: `FlywheelSA.asi`, config folder, readme, install guide. Releases on GitHub.
