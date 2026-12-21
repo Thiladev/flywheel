@@ -1,1 +1,58 @@
 //! Game-agnostic engine, clutch and gearbox simulation shared by all Flywheel mods.
+//!
+//! Everything is in SI units (metres, kilograms, seconds, newton metres, radians per second). The
+//! crate knows nothing about any game: a game feeds [`Drivetrain::step`] the driver's pedals and
+//! the speed of the driven wheels, and applies the wheel torque that comes back.
+//!
+//! ```
+//! use flywheel_drivetrain::*;
+//!
+//! # fn main() -> Result<(), ConfigError> {
+//! let motor = ElectricMotor::new(MotorSpec {
+//!     peak_torque: 250.0,
+//!     base_rpm: 4000.0,
+//!     max_rpm: 14000.0,
+//!     inertia: 0.05,
+//!     regen_torque: 60.0,
+//!     regen_fade_rpm: 300.0,
+//! })?;
+//! let gearbox = SingleSpeedGearbox::new(GearRatios::new([9.0], 9.0, 1.0, 0.97)?)?;
+//! let mut drivetrain = Drivetrain::new(
+//!     motor,
+//!     Coupling::Direct,
+//!     gearbox,
+//!     DriveLayout::Rear,
+//!     reflected_vehicle_inertia(1800.0, 0.33),
+//! )?;
+//!
+//! // Select drive, then press the throttle for one frame at a standstill.
+//! let drive = Input { shift: ShiftRequest::Gear(Gear::Forward(1)), ..Input::default() };
+//! drivetrain.step(1.0 / 60.0, &drive);
+//! let output = drivetrain.step(1.0 / 60.0, &Input { throttle: 1.0, ..Input::default() });
+//! assert!(output.wheel_torque > 1000.0);
+//! # Ok(())
+//! # }
+//! ```
+
+#![forbid(unsafe_code)]
+
+mod coupling;
+mod curve;
+mod differential;
+mod drivetrain;
+mod error;
+mod gearbox;
+mod power;
+mod units;
+
+pub use coupling::{Clutch, Coupling, TorqueConverter};
+pub use curve::Curve;
+pub use differential::DriveLayout;
+pub use drivetrain::{Drivetrain, Input, MAX_FRAME_TIME, MAX_SUBSTEP, Output};
+pub use error::ConfigError;
+pub use gearbox::{
+    AutomaticGearbox, AutomaticSpec, Gear, GearRatios, Gearbox, GearboxInput, ManualGearbox,
+    ManualKind, ShiftOutcome, ShiftRequest, SingleSpeedGearbox,
+};
+pub use power::{ElectricMotor, Engine, EngineSpec, MotorSpec, PowerInput, PowerSource};
+pub use units::{RAD_S_PER_RPM, rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};

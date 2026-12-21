@@ -129,7 +129,7 @@ What is still open (where the off-throttle deceleration comes from, braking stre
 
 **Done when:** driving a few cars produces logs that explain how the stock values map to acceleration, written down in `docs/`, and we know whether bikes use the hook.
 
-### Phase 3: Drivetrain simulation (`flywheel-drivetrain`)
+### Phase 3: Drivetrain simulation (`flywheel-drivetrain`) (done)
 
 Built and tested entirely on Linux, no game needed.
 
@@ -146,6 +146,19 @@ Built and tested entirely on Linux, no game needed.
 - **Stepping:** fixed internal sub-step (around 1 kHz) whatever the game's frame time, to keep the clutch stable.
 - **Tests:** idle holds steady, free rev hits the limiter, stalling in gear at zero speed, clutch locks at matching speeds, neutral sends no torque, engine braking off throttle, reverse sends negative torque, automatic shifts at the right RPM.
 - Optional: a small `egui` app that plots torque, RPM and speed over a simulated run, for tuning without the game.
+
+Implemented, with no dependencies and `#![forbid(unsafe_code)]`. 33 unit tests, 32 scenario tests and a doctest. What exists:
+
+- **Power sources** behind `PowerSource`: `Engine` (torque curve, inertia, closed-throttle friction that gives the engine braking, an idle controller with feed-forward, rev limiter with hysteresis, stalling, starter) and `ElectricMotor` (flat torque to a base speed, then constant power, regen off throttle that fades to zero at standstill so there is no creep).
+- **Coupling:** `Clutch` (pedal → capacity curve, with a bite zone), `TorqueConverter` (creeps at idle, never locks, no lock-up clutch yet) or `Direct` (electric).
+- **Gearboxes** behind `Gearbox`: `ManualGearbox` (H-pattern needs the clutch pedal in, sequential doesn't; a shift passes through neutral for `shift_time`), `AutomaticGearbox` (reverse/neutral/drive, see the next bullet), `SingleSpeedGearbox`. A refused request comes back as `ShiftOutcome::Rejected`, which the game can turn into a grinding noise.
+- **Automatic shifting** goes by the speed of the gearbox's input shaft (so converter slip cannot move it) against the throttle pedal, with separate up and down lines and a minimum time between shifts. On top of that is a load check: the box only shifts up into a gear in which the engine, at the pedal the driver is holding, can pull the road load with 25 % to spare, and shifts down ("lugging") when the pedal is well down and the current gear cannot. The constructor refuses a schedule that would shift up and straight back down for the largest ratio step, since the first version of the load check still hunted on a steep hill and that was the cause.
+- **Road load** is estimated by the drivetrain itself: it predicts the wheel speed from its own torque over a frame and compares that with what the game reports, and the difference is the torque the road took (slope, drag, brakes), smoothed over half a second. It works with the game reporting nothing; `Output::road_load` exposes it. On a hill the box holds a lower gear that it would otherwise leave. Where no gear can climb at the pedal, it holds first near the rev limiter rather than hunting.
+- **Differential:** `DriveLayout` (front, rear, all-wheel with a front share).
+- **`Drivetrain::step(dt, &Input) -> Output`:** a game frame is cut into sub-steps of at most 1 ms. The game hands over the wheel speed at the start of the frame and gets the mean wheel torque back. The sim keeps its own copy of the wheel speed inside the frame and moves it with the vehicle's reflected inertia (`reflected_vehicle_inertia(mass, wheel_radius)`), which is what lets a gripping clutch drag the engine along and a stopped car stall it. An optional `external_wheel_torque` (brakes, drag) is only used to decide when the clutch grips.
+- **Clutch model:** lock when engine and gearbox speeds match and the torque needed to hold them is within the pedal's capacity, otherwise slip. Slip is solved implicitly, because an explicit step goes unstable with a strong clutch on a light engine (a motorcycle).
+- **Tests:** every item of the list above, plus starter and stalling, clutch release under load, shifts cutting torque, reverse, all-wheel-drive split, electric launch and regen, hostile inputs (NaN, infinity, huge `dt`) and frame-rate independence (25 to 120 fps). The reference cars are a 155 hp 1300 kg manual (0 to 100 km/h in 9.9 s with a scripted driver) and an automatic of the same car (8.6 s). A test that lets the clutch go and a mutation check (a clutch that never unlocks) are what found a gap in the first version.
+- **Not done:** the `egui` tuning app (skipped, the tests and the in-game overlay cover phase 4), a converter lock-up clutch, a limited-slip differential, and per-wheel torque (only front and rear axles).
 
 **Done when:** the test suite passes and a simulated 0–100 km/h run looks believable.
 

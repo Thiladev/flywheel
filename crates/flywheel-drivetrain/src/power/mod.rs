@@ -1,0 +1,56 @@
+//! Power sources: what turns throttle into torque at the shaft that feeds the clutch.
+
+mod combustion;
+mod electric;
+
+pub use combustion::{Engine, EngineSpec};
+pub use electric::{ElectricMotor, MotorSpec};
+
+/// What the driver asks of a power source for one sub-step.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PowerInput {
+    /// Throttle pedal, 0 to 1.
+    pub throttle: f64,
+    /// The starter button is held. Ignored by sources that have no starter.
+    pub starter: bool,
+}
+
+/// A combustion engine or an electric motor, as the drivetrain sees it: a spinning inertia that
+/// produces a net torque.
+///
+/// `Send` so a drivetrain can sit in a static behind a mutex.
+pub trait PowerSource: Send {
+    /// Shaft speed, rad/s.
+    fn speed(&self) -> f64;
+
+    /// Sets the shaft speed, rad/s. Sources that cannot spin backwards clamp it at zero.
+    fn set_speed(&mut self, speed: f64);
+
+    /// Rotational inertia of the shaft and everything bolted to it, kg·m².
+    fn inertia(&self) -> f64;
+
+    /// False while a combustion engine is stalled or not started. Electric motors are always running.
+    fn running(&self) -> bool;
+
+    /// True when the shaft can turn backwards (an electric motor). A combustion engine cannot.
+    fn can_reverse(&self) -> bool {
+        false
+    }
+
+    /// True while a rev limiter is cutting the throttle.
+    fn limiter_active(&self) -> bool {
+        false
+    }
+
+    /// Starts instantly, at idle. For tests and for spawning into a running car.
+    fn ignite(&mut self);
+
+    /// Net torque on the shaft for this sub-step, N·m (positive speeds it up): the engine's own
+    /// torque, its friction and the starter. Also advances the source's internal controllers
+    /// (idle, rev limiter, starter) by `dt`.
+    fn torque(&mut self, input: &PowerInput, dt: f64) -> f64;
+
+    /// Called after the shaft speed was integrated, to apply what depends on the new speed
+    /// (stalling).
+    fn settle(&mut self, _dt: f64) {}
+}
