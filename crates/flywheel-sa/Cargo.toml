@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 flywheel-drivetrain.workspace = true
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [target.'cfg(windows)'.dependencies]
 flywheel-audio.workspace = true

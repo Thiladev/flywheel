@@ -186,7 +186,7 @@ Implemented, with no dependencies and `#![forbid(unsafe_code)]`. 33 unit tests, 
 
 **Done when:** a manual car can pull away, shift through the gears, reach a sensible top speed, and stall when you get it wrong.
 
-### Phase 5: Input
+### Phase 5: Input (built, awaiting an in-game test)
 
 - Actions: shift up, shift down, neutral, direct gear selection (H-pattern), clutch (button or analog axis), ignition.
 - Keyboard and XInput controllers first (`gilrs`), then wheels, pedals and H-shifters through DirectInput or SDL2.
@@ -194,6 +194,20 @@ Implemented, with no dependencies and `#![forbid(unsafe_code)]`. 33 unit tests, 
 - Bindings in a config file.
 
 **Done when:** you can drive a full lap with keyboard, controller and a wheel.
+
+#### Implementation notes
+
+- **Actions** (`input.rs`, portable and host-tested): clutch, gear up, gear down, neutral, reverse, gears 1–6 (direct selection for an H-pattern shifter), starter and the Flywheel on/off switch. Keyboard and wheel actions each take any number of sources: `key:` and `joy:` (button or axis of a wheel, pedals or shifter). The Xbox controller is deliberately not configurable (below).
+- **Config:** `FlywheelSA.toml` next to the exe, in TOML (the `toml` crate, parsing only). Each action is a list of source strings, e.g. `clutch = ["key:LShift", "joy:axis3-"]`. The file is written with the defaults the first time the game runs with the plugin, and read at the first frame in a vehicle. A bad entry is skipped and listed as a warning in `FlywheelSA.log`, which also records the resulting bindings. A file that is not valid TOML (with the line number in the log) gives all the defaults. Edit it and restart the game. A `pad:` entry is refused with a note that the controller layout is fixed.
+- **Keyboard defaults:** L-Shift clutch, PageUp/PageDown shift, End neutral, Insert reverse, F8 start, F9 switch.
+- **Controller (fixed, no config):** hold LB and squeeze LT for the clutch (an analog pedal, so it can be slipped); d-pad up/down shift, right is neutral, left is reverse; Back starts the engine. LT alone stays the brake, as in GInput's layouts, and is ignored while LB is held, so clutching doesn't brake (only with `manual_pedals = true`, since otherwise the game's own pedal logic runs). Letting go of LB with LT still held drops the clutch at once and the trigger is the brake again. The point of fixing the layout is that it can't depend on anyone's GInput or controller mapping; the cost is that the d-pad and Back shadow whatever the game does with them (radio, etc.).
+- **Clutch:** an axis (a wheel's pedal, or the controller's trigger with LB held) is used as it is, so slipping the clutch works. A button is eased in and out as before. When several are used, whichever is pressed harder wins.
+- **Devices** (`devices.rs`): the keyboard through `GetAsyncKeyState`, only while the game window has focus; XInput loaded dynamically (xinput1_4, 1_3, 9_1_0), reading the buttons and the left trigger only; wheels, pedals and shifters through the winmm joystick API, read only if a `joy:` binding exists. Missing devices are looked for again every 2 s, so plugging one in mid-game works.
+- **Pedals** (`pedals.rs`): with `manual_pedals = yes` (the default), the hooks on `CAutomobile::ProcessControlInputs` and `CBike::ProcessControlInputs` run the original, then set the car's gas and brake from the pad's accelerate and brake controls. The brake only brakes, the accelerator drives whichever way the selected gear goes, and reversing means selecting reverse. The game's auto-handbrake at a standstill is left alone. `manual_pedals = no` gives the game's own logic back, where the brake control reverses a stopped car.
+- **Deviations from the plan:** XInput is called directly instead of through `gilrs`, and wheels, pedals and H-shifters go through the winmm joystick API rather than DirectInput or SDL2. That avoids two dependencies in a 32-bit injected DLL. It covers any device Windows exposes as a joystick, but not force feedback, and wheels with more than 6 axes or 32 buttons are partly out of reach. DirectInput can come later if needed.
+- Steering, accelerator, brake and handbrake stay on the game's own controls. Only the clutch, gears and ignition are Flywheel's.
+
+**To test:** keyboard (as in Phase 4, plus the brake no longer reversing the car), then a controller, then a wheel. Send `FlywheelSA.log`; it lists the parsed bindings and any warnings.
 
 ### Phase 6: Per-vehicle configuration
 

@@ -594,6 +594,7 @@ dependencies = [
  "flywheel-audio",
  "flywheel-drivetrain",
  "retour",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]

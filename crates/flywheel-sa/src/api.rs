@@ -29,6 +29,28 @@ pub fn find_player_vehicle() -> *mut Vehicle {
     }
 }
 
+/// The accelerator and brake of the pad of `player`, each 0 to 1, as the game reads them (so a
+/// disabled control or an alternative control mode is respected).
+pub fn pad_pedals(player: u8) -> (f32, f32) {
+    // `CPad Pads[2]` in the exe's data, 0x134 bytes each.
+    const PADS: usize = 0xB73458;
+    const PAD_SIZE: usize = 0x134;
+    const GET_ACCELERATE: usize = 0x5403F0;
+    const GET_BRAKE: usize = 0x540080;
+    let pad = PADS + PAD_SIZE * usize::from(player.min(1));
+    // SAFETY: `int16 CPad::GetAccelerate() const` and `GetBrake`: thiscall without arguments, which
+    // is fastcall with an unused EDX.
+    unsafe {
+        let accelerate =
+            function::<unsafe extern "fastcall" fn(usize, usize) -> i16>(GET_ACCELERATE);
+        let brake = function::<unsafe extern "fastcall" fn(usize, usize) -> i16>(GET_BRAKE);
+        (
+            (f32::from(accelerate(pad, 0)) / 255.0).clamp(0.0, 1.0),
+            (f32::from(brake(pad, 0)) / 255.0).clamp(0.0, 1.0),
+        )
+    }
+}
+
 /// `CTimer::ms_fTimeStep`: frame time in 1/50 s units.
 pub fn time_step() -> f32 {
     // SAFETY: a float global in the exe's data.

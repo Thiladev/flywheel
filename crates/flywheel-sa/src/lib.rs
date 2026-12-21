@@ -8,6 +8,10 @@ mod version;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stock;
 
+// The logic of phase 5: bindings and device snapshots, tested on any host.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod input;
+
 // The logic of phase 4, tested on any host; only the Windows plugin uses it.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod derive;
@@ -26,9 +30,11 @@ mod api;
 #[cfg(all(windows, target_pointer_width = "32"))]
 mod audio;
 #[cfg(all(windows, target_pointer_width = "32"))]
+mod devices;
+#[cfg(all(windows, target_pointer_width = "32"))]
 mod hooks;
 #[cfg(all(windows, target_pointer_width = "32"))]
-mod keys;
+mod pedals;
 #[cfg(all(windows, target_pointer_width = "32"))]
 mod plugin;
 #[cfg(all(windows, target_pointer_width = "32"))]

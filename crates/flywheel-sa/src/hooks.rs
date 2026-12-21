@@ -14,8 +14,9 @@ use retour::GenericDetour;
 use crate::{
     api,
     derive::{Kind, UNITS_TO_MS},
+    devices::Devices,
     game::{Transmission, Vehicle},
-    keys::Keys,
+    input::{Action, Bindings, DEFAULT_CONFIG, Mapper},
     session::{Controls, GAS_FLOOR, Response, Session, Sound},
     sound,
     stock::{Sample, Tracker, VehicleInfo},
@@ -59,12 +60,70 @@ fn flywheel() -> MutexGuard<'static, Flywheel> {
     FLYWHEEL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Flywheel's state: the switch, the keys, and the session of the player's car.
+/// The settings file, next to the game's exe.
+const CONFIG_FILE: &str = "FlywheelSA.toml";
+
+/// The devices and the bindings, set up the first time they are needed.
+struct Input {
+    devices: Devices,
+    mapper: Mapper,
+}
+
+impl Input {
+    /// Read `FlywheelSA.toml`, writing the default one if there is none.
+    fn load() -> Self {
+        let path = std::env::current_exe()
+            .ok()
+            .map(|exe| exe.with_file_name(CONFIG_FILE));
+        let text = match path.as_ref().map(std::fs::read_to_string) {
+            Some(Ok(text)) => text,
+            Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(path) = &path {
+                    match std::fs::write(path, DEFAULT_CONFIG) {
+                        Ok(()) => tracing::info!("wrote the default {CONFIG_FILE}"),
+                        Err(error) => tracing::warn!("could not write {CONFIG_FILE}: {error}"),
+                    }
+                }
+                DEFAULT_CONFIG.to_owned()
+            }
+            Some(Err(error)) => {
+                tracing::warn!("could not read {CONFIG_FILE}: {error}; using the defaults");
+                DEFAULT_CONFIG.to_owned()
+            }
+            None => DEFAULT_CONFIG.to_owned(),
+        };
+        let (bindings, warnings) = Bindings::parse(&text);
+        for warning in warnings {
+            tracing::warn!("{CONFIG_FILE}: {warning}");
+        }
+        tracing::info!(
+            "controls: clutch {}, gear up {}, gear down {}, neutral {}, reverse {}, start {}, toggle {}; joystick {:?}; manual pedals {}",
+            bindings.describe(Action::Clutch),
+            bindings.describe(Action::GearUp),
+            bindings.describe(Action::GearDown),
+            bindings.describe(Action::Neutral),
+            bindings.describe(Action::Reverse),
+            bindings.describe(Action::Starter),
+            bindings.describe(Action::Toggle),
+            bindings.joystick,
+            bindings.manual_pedals,
+        );
+        Self {
+            devices: Devices::new(),
+            mapper: Mapper::new(bindings),
+        }
+    }
+}
+
+/// Flywheel's state: the switch, the devices, and the session of the player's car.
 struct Flywheel {
     enabled: bool,
-    keys: Keys,
+    input: Option<Input>,
     /// The driver's controls, with the gear request kept until the drive hook takes it.
     controls: Controls,
+    /// The controller's left bumper is held: its left trigger is the clutch, not the brake.
+    brake_masked: bool,
+    pad_connected: bool,
     session: Option<Active>,
     /// A car the session could not be built for, so that the attempt is not repeated every frame.
     failed: Option<(usize, i16)>,
@@ -80,12 +139,15 @@ impl Flywheel {
     const fn new() -> Self {
         Self {
             enabled: true,
-            keys: Keys::new(),
+            input: None,
             controls: Controls {
                 clutch: false,
+                clutch_axis: None,
                 starter: false,
                 shift: flywheel_drivetrain::ShiftRequest::None,
             },
+            brake_masked: false,
+            pad_connected: false,
             session: None,
             failed: None,
         }
@@ -377,13 +439,31 @@ fn draw_overlay() {
 
     let mut lines = {
         let mut flywheel = flywheel();
-        let keyboard = flywheel.keys.poll();
-        flywheel.controls.clutch = keyboard.clutch;
-        flywheel.controls.starter = keyboard.starter;
-        if keyboard.shift != flywheel_drivetrain::ShiftRequest::None {
-            flywheel.controls.shift = keyboard.shift;
+        let input_frame = {
+            let input = flywheel.input.get_or_insert_with(Input::load);
+            if Devices::game_has_focus() {
+                let joystick = input.mapper.joystick();
+                let snapshot = input.devices.poll(joystick);
+                input.mapper.frame(&snapshot)
+            } else {
+                input.mapper.release_all();
+                crate::input::Frame::default()
+            }
+        };
+        if input_frame.clutch_analog {
+            flywheel.controls.clutch_axis = Some(input_frame.clutch);
+            flywheel.controls.clutch = input_frame.clutch > 0.5;
+        } else {
+            flywheel.controls.clutch_axis = None;
+            flywheel.controls.clutch = input_frame.clutch > 0.5;
         }
-        if keyboard.toggle {
+        flywheel.brake_masked = input_frame.brake_masked;
+        flywheel.pad_connected = input_frame.pad_connected;
+        flywheel.controls.starter = input_frame.starter;
+        if input_frame.shift != flywheel_drivetrain::ShiftRequest::None {
+            flywheel.controls.shift = input_frame.shift;
+        }
+        if input_frame.toggle {
             flywheel.enabled = !flywheel.enabled;
             flywheel.session = None;
             flywheel.failed = None;
@@ -403,16 +483,33 @@ fn draw_overlay() {
 
         let driving = flywheel.session.as_ref().map(|active| {
             let mut lines = active.session.overlay();
-            lines.push("Clutch L-Shift  Gear PgUp/PgDn/End  Start F8  Stock F9".to_owned());
+            if flywheel.pad_connected {
+                lines.push(
+                    "Pad: hold LB + squeeze LT clutch  D-pad shift/N/R  Back start".to_owned(),
+                );
+            }
+            if let Some(input) = &flywheel.input {
+                let b = input.mapper.bindings();
+                lines.push(format!(
+                    "Clutch {}  Gear {}/{}  Neutral {}  Reverse {}  Start {}  Stock {}",
+                    b.describe(Action::Clutch),
+                    b.describe(Action::GearUp),
+                    b.describe(Action::GearDown),
+                    b.describe(Action::Neutral),
+                    b.describe(Action::Reverse),
+                    b.describe(Action::Starter),
+                    b.describe(Action::Toggle),
+                ));
+            }
             lines
         });
         driving.unwrap_or_else(|| {
             let mut lines = Vec::new();
             if car != 0 {
                 lines.push(if flywheel.enabled {
-                    "Flywheel: not for this vehicle (F9 switches it off)".to_owned()
+                    "Flywheel: not for this vehicle".to_owned()
                 } else {
-                    "Flywheel off (F9 switches it on)".to_owned()
+                    "Flywheel off".to_owned()
                 });
             }
             lines
@@ -441,4 +538,21 @@ fn draw_overlay() {
         (0.4 * sx, 0.8 * sy),
         15.0 * sy,
     );
+}
+
+/// Whether the pedals of `car` follow the pad directly: Flywheel drives it, and the settings
+/// ask for the game's reverse-and-brake logic to be bypassed. `Some(mask_brake)` when they do;
+/// `mask_brake` is set while the controller's trigger is being used as the clutch.
+pub fn manual_pedals_for(car: *mut Vehicle) -> Option<bool> {
+    let flywheel = flywheel();
+    let manual = flywheel.enabled
+        && flywheel
+            .session
+            .as_ref()
+            .is_some_and(|active| active.car == car as usize)
+        && flywheel
+            .input
+            .as_ref()
+            .is_some_and(|input| input.mapper.bindings().manual_pedals);
+    manual.then_some(flywheel.brake_masked)
 }

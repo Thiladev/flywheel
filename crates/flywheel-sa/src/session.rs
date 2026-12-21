@@ -60,7 +60,11 @@ const LOG_EVERY_FRAMES: u32 = 10;
 /// What the driver is doing this frame, apart from the gas pedal the game already knows about.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Controls {
+    /// The clutch is a button: pressed or not, and the pedal moves gradually.
     pub clutch: bool,
+    /// The clutch is an axis (a pedal), 0 released to 1 pressed. Used as it is, and wins over the
+    /// button.
+    pub clutch_axis: Option<f64>,
     pub starter: bool,
     /// A gear request made since the last frame.
     pub shift: ShiftRequest,
@@ -201,28 +205,30 @@ impl Session {
         let radius = self.setup.wheel_radius;
         self.speed = speed;
 
-        // The pedal pushes the way the gear goes: in reverse the driver presses the reverse key,
-        // which the game reports as a negative gas. Going forward, a negative gas is the game
-        // braking.
+        // The accelerator pushes the way the gear goes. With the manual pedals the gas is never
+        // negative; with the game's own pedals the reverse key at a standstill is a negative gas,
+        // which drives reverse gear and is only the brake going forward.
         let gas = f64::from(gas);
         let gas = if gas.is_finite() { gas } else { 0.0 };
         let target = self
             .last
             .map_or(self.setup.drivetrain.gear(), |o| o.target_gear);
         let demand = match target {
-            Gear::Reverse => -gas,
+            Gear::Reverse | Gear::Neutral => gas.abs(),
             Gear::Forward(_) => gas,
-            Gear::Neutral => gas.abs(),
         }
         .clamp(0.0, 1.0);
         self.throttle = approach(self.throttle, demand, THROTTLE_RISE, THROTTLE_FALL, dt);
-        self.clutch = approach(
-            self.clutch,
-            if controls.clutch { 1.0 } else { 0.0 },
-            CLUTCH_PRESS,
-            CLUTCH_RELEASE,
-            dt,
-        );
+        self.clutch = match controls.clutch_axis {
+            Some(axis) if axis.is_finite() => axis.clamp(0.0, 1.0),
+            _ => approach(
+                self.clutch,
+                if controls.clutch { 1.0 } else { 0.0 },
+                CLUTCH_PRESS,
+                CLUTCH_RELEASE,
+                dt,
+            ),
+        };
 
         // What the game did with the last frame's thrust, for the log.
         let velocity_units = f64::from(velocity);
@@ -715,12 +721,22 @@ mod tests {
         world.run(4.0);
         assert!(world.kmh() < -10.0, "{} km/h", world.kmh());
         assert_eq!(world.last.gear_byte, 0);
-        // The forward key does nothing in reverse: the car only creeps at idle, as a manual does.
+        // With the manual pedals the accelerator itself drives reverse gear.
         let mut world = World::new(&broadway(), Kind::Car, 0.0);
         world.select(Gear::Reverse);
         world.gas = 1.0;
         world.run(4.0);
-        assert!((-6.0..0.5).contains(&world.kmh()), "{} km/h", world.kmh());
+        assert!(world.kmh() < -10.0, "{} km/h", world.kmh());
+        // In a forward gear a negative gas (the game's reverse key) does nothing.
+        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        world.select(Gear::Forward(1));
+        world.gas = -1.0;
+        world.run(4.0);
+        assert!(
+            world.kmh() > -1.0 && world.kmh() < 6.0,
+            "{} km/h",
+            world.kmh()
+        );
     }
 
     #[test]
@@ -948,5 +964,44 @@ mod tests {
         world.run(4.0);
         assert!(!world.session.assisting);
         assert!(world.kmh() > 20.0, "{} km/h", world.kmh());
+    }
+
+    #[test]
+    fn a_clutch_pedal_axis_is_used_as_it_is() {
+        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        world.controls.clutch_axis = Some(0.55);
+        world.frame();
+        assert_eq!(world.session.clutch, 0.55);
+        world.controls.clutch_axis = Some(0.0);
+        world.frame();
+        assert_eq!(world.session.clutch, 0.0);
+        // Pressed and let out in a frame, where a button would take a while.
+        world.controls.clutch_axis = Some(1.0);
+        world.frame();
+        assert_eq!(world.session.clutch, 1.0);
+        world.controls.clutch_axis = Some(f64::NAN);
+        world.controls.clutch = false;
+        world.run(1.0);
+        assert!(world.session.clutch < 0.01);
+    }
+
+    #[test]
+    fn a_pedal_can_feather_the_clutch_into_a_smooth_start() {
+        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        world.controls.clutch_axis = Some(1.0);
+        world.run(0.3);
+        world.controls.shift = ShiftRequest::Gear(Gear::Forward(1));
+        world.frame();
+        world.run(0.3);
+        world.gas = 0.3;
+        // Let the pedal out through the bite, slowly.
+        for i in 0..180 {
+            world.controls.clutch_axis = Some((0.7 - 0.55 * f64::from(i) / 180.0).max(0.15));
+            world.frame();
+        }
+        world.controls.clutch_axis = Some(0.0);
+        world.run(3.0);
+        assert!(world.session.output().engine_running);
+        assert!(world.kmh() > 5.0, "{} km/h", world.kmh());
     }
 }

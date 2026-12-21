@@ -44,6 +44,10 @@ fn attach() {
         Ok(()) => tracing::info!("hooks installed"),
         Err(e) => tracing::error!("installing hooks failed: {e}"),
     }
+    match crate::pedals::install() {
+        Ok(()) => tracing::info!("pedal hooks installed"),
+        Err(e) => tracing::error!("installing pedal hooks failed: {e}"),
+    }
     match crate::audio::install() {
         Ok(()) => tracing::info!("audio hooks installed"),
         Err(e) => tracing::error!("installing audio hooks failed: {e}"),
