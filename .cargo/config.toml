@@ -2,4 +2,5 @@
 xtask = "run --quiet --package xtask --"
 
 [target.i686-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+# LNK4099: the static CRT's debug info points at Microsoft's build machine. Harmless.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4099"]

@@ -61,7 +61,7 @@ float cTransmission::CalculateDriveAcceleration(
 
 - **Finding the car:** the hook's `this` is the shared transmission, not the car. `currentGear` points into the car, so the car is at `(u8*)&currentGear - 0x4B4`. Compare that with `FindPlayerVehicle()` to pick out the player's car.
 - **Units:** game velocity is metres per 1/50 s, so m/s = `velocity * 50`. The returned value is a velocity change for this step: the stock code multiplies by `CTimer::ms_fTimeStep`, and the caller divides by `m_fVelocityFrequency`.
-- **Bikes:** in gta-reversed, only `CAutomobile` calls this function. `CBike::ProcessControl` (`0x6B9250`) isn't reverse-engineered yet, so whether bikes use it too is checked in game (phase 2).
+- **Bikes:** in gta-reversed, only `CAutomobile` calls this function. `CBike::ProcessControl` (`0x6B9250`) isn't reverse-engineered yet, so this was checked in game in phase 2: bikes do go through the hook.
 
 ## Vehicle kinds
 
@@ -71,7 +71,7 @@ float cTransmission::CalculateDriveAcceleration(
 | `CQuadBike`, `CMonsterTruck` | Quads, monster trucks | Yes (subclasses of `CAutomobile`) | Covered by the same hook |
 | `CTrailer` | Trailers | Subclass of `CAutomobile`, no engine | Skip |
 | `CPlane`, `CHeli` | Aircraft | Subclasses of `CAutomobile`, but the transmission is skipped for them | Skip |
-| `CBike` | Motorbikes | Unknown | Check in phase 2, support in phase 9 |
+| `CBike` | Motorbikes | Yes (checked in phase 2) | Same hook; support in phase 9 |
 | `CBmx` | BMX | Pedal-powered | Skip |
 | `CBoat` | Boats | Separate code and handling data | Maybe later, with a simpler engine-plus-propeller model |
 | `CTrain` | Trains | Track-bound | Skip |
@@ -99,7 +99,7 @@ Each phase ends with something you can check, either in tests or in game.
 - `DllMain`: on attach, check the exe version (table above) and do nothing if it's not 1.0 US.
 - Log to `FlywheelSA.log` next to the exe with `tracing`. Panic hook that writes the message and backtrace to the log.
 - `#[repr(C)]` game structs for only the fields we need, with `const` size and offset assertions.
-- Hooking with `retour`, without its nightly `thiscall` support: a `thiscall` function takes `this` in ECX and the rest on the stack, so it is hooked as an `extern "fastcall"` function with a dummy second (EDX) argument. The first hook lands in phase 2, which is when `retour` is added as a dependency (it builds C code, so it needs the `cargo xtask` toolchain).
+- Hooking with `retour`, without its nightly `thiscall` support: a `thiscall` function takes `this` in ECX and the rest on the stack, so it is hooked as an `extern "fastcall"` function with a dummy second (EDX) argument. The first hook lands in phase 2, where `retour` is added.
 
 Notes from the implementation:
 
@@ -109,13 +109,23 @@ Notes from the implementation:
 
 **Done when:** the log shows "loaded, game version 1.0 US Compact" and the game runs normally.
 
-### Phase 2: Observe the stock drivetrain
+### Phase 2: Observe the stock drivetrain (done)
 
 - Hook `CalculateDriveAcceleration` and pass through to the original.
 - For the player's car only, log gas, brake, gear, speed (km/h), returned acceleration, timestep, model ID, mass, and the stock handling values (gear count, max speed, engine acceleration, inertia, drive type).
 - A small on-screen debug overlay with the same values.
 - Ride a motorbike and check whether the hook fires for it (the car recovered from `currentGear` will be a `CBike`).
-- Measure SA's own air resistance: coast down from top speed with no throttle and log the deceleration. Our top speed will come from engine power versus this drag, so it has to be known before phase 4.
+- Measure SA's own air resistance: coast down from top speed with no throttle and log the deceleration. (Result: there is no real air drag in the stock model. Top speed is the top gear's cap and the off-throttle slowdown is a constant deceleration from outside the transmission, see `docs/stock-drivetrain.md`.)
+
+Implemented. The results are in [stock-drivetrain.md](stock-drivetrain.md): the stock formula, the gear table and shifting, that bikes use the hook, and the finding that SA's coast-down is a constant deceleration rather than air drag.
+
+- **Hooks:** `CalculateDriveAcceleration` (as `fastcall`, see phase 1) and `CHud::Draw` (the overlay, drawn after the original HUD and flushed with `CFont::RenderFontBuffer`). Both pass straight through. Every address and struct offset was checked against plugin-sdk and gta-reversed, and the code addresses against the real `gta_sa.exe` (prologues, argument reads).
+- **`retour` 0.4.0-alpha.4**, pinned: 0.3.1 doesn't compile on current rustc (it declares an `extern "win64"` ABI on 32-bit), and its `static_detour!` is nightly-only, so `GenericDetour` is used. It builds libudis86 from C, which needs `/FIstring.h` (set by the xtask, only for the plugin build).
+- **Log** (`FlywheelSA.log`): a `vehicle ...` line whenever the player's car changes (model, mass, drag multiplier, velocity frequency, gear count, drive/engine type, engine acceleration, inertia, max velocity, the gear table), then a `drive ...` line every 5 game frames with gas, brake, gear, steering, yaw rate, handbrake, speed in km/h, the returned acceleration, the timestep and `accel_ms2`, the mean measured acceleration over that interval.
+- **Bikes:** after 100 frames in a vehicle the log gets `verdict model=N drive_hook=fires` or `does_not_fire`, and the overlay says it too.
+- **Overlay:** top left, the same values as the log.
+
+What is still open (where the off-throttle deceleration comes from, braking strength) is listed at the end of that file and feeds phase 4.
 
 **Done when:** driving a few cars produces logs that explain how the stock values map to acceleration, written down in `docs/`, and we know whether bikes use the hook.
 
@@ -145,6 +155,7 @@ Built and tested entirely on Linux, no game needed.
 - Convert wheel torque to SA's units: force = torque / wheel radius, acceleration = force / mass, then into the per-step value the caller expects (timestep, `m_fVelocityFrequency`).
 - Flywheel owns the gear: write it back to `m_nCurrentGear` so the game's audio and animations follow.
 - Every other car keeps going through the original function.
+- SA slows a car by a constant ~5 to 7 m/s² when the gas is released, and that doesn't come from this function (phase 2). Find where, so it doesn't stack on Flywheel's own engine braking, and take the top speed from the sim instead of the stock gear cap.
 - A hotkey switches between Flywheel and stock, for comparing.
 
 **Done when:** a manual car can pull away, shift through the gears, reach a sensible top speed, and stall when you get it wrong.
@@ -195,7 +206,7 @@ Two options; try the first, fall back to the second if it sounds bad:
 
 ### Phase 9: Coverage and release
 
-- Bikes: if phase 2 showed they don't use the hook, reverse `CBike::ProcessControl` (`0x6B9250`) enough to find their drive-force path and hook that. Quads and monster trucks already go through the main hook; check they behave.
+- Bikes: they go through the main hook (phase 2), but need their own handling: lean, wheelies, and a sequential gearbox. Quads and monster trucks already go through the main hook; check they behave.
 - Check behaviour with cheats, nitro, damaged engines, water, and cars with special handling (monster trucks, the Vortex).
 - Default configs for the most-driven cars.
 - Packaging: `FlywheelSA.asi`, config folder, readme, install guide. Releases on GitHub.

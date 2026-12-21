@@ -47,12 +47,18 @@ fn debug_build(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `retour` builds libudis86, whose build script asks for `string.h` with a gcc-only flag that
+/// clang-cl and cl ignore, so force-include it. Only for the plugin's build: set globally,
+/// it would break the host (gcc) builds of the build tools.
+const C_FLAGS: &str = "/FIstring.h";
+
 /// Windows hosts link MSVC targets natively.
 #[cfg(windows)]
 fn compile(root: &Path) -> Result<()> {
     let status = std::process::Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .current_dir(root)
         .args(["build", "--target", TARGET, "-p", "flywheel-sa"])
+        .env("CFLAGS", C_FLAGS)
         .status()?;
     if !status.success() {
         return Err("build failed".into());
@@ -69,6 +75,8 @@ fn compile(root: &Path) -> Result<()> {
     // The game is 32-bit; cargo-xwin only fetches the x86_64 and aarch64 libs by default.
     build.xwin.xwin_arch = vec![cargo_xwin::Arch::X86];
     env::set_current_dir(root)?;
+    // SAFETY: the xtask is single-threaded, and the host build tools are already built.
+    unsafe { env::set_var("CFLAGS", C_FLAGS) };
     build.execute()?;
     Ok(())
 }

@@ -4,11 +4,20 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 mod version;
 
+// The logic of phase 2, tested on any host; only the Windows plugin uses it.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod stock;
+
 // Game memory layouts only make sense for the 32-bit game, and only the parts that later
 // phases use are defined here.
 #[cfg(target_pointer_width = "32")]
 #[allow(dead_code)]
 mod game;
 
-#[cfg(windows)]
+// Calls into the game and hooks on it: only meaningful inside the 32-bit Windows game.
+#[cfg(all(windows, target_pointer_width = "32"))]
+mod api;
+#[cfg(all(windows, target_pointer_width = "32"))]
+mod hooks;
+#[cfg(all(windows, target_pointer_width = "32"))]
 mod plugin;

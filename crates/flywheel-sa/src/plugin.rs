@@ -39,6 +39,11 @@ fn attach() {
     };
     init_logging(log);
     tracing::info!("loaded, game version {version}");
+
+    match crate::hooks::install() {
+        Ok(()) => tracing::info!("hooks installed"),
+        Err(e) => tracing::error!("installing hooks failed: {e}"),
+    }
 }
 
 /// Identify the game from its exe, or `None` if this isn't a supported 1.0 US exe.

@@ -15,8 +15,7 @@ impl GameVersion {
 
     /// Identify the executable from the `u32` found at [`Self::CODE_START`].
     ///
-    /// Values are from plugin-sdk. The Hoodlum one is the packed state, which is what is in
-    /// memory when an ASI loader runs.
+    /// Values are from plugin-sdk. Both executables are 1.0 US and share every address.
     pub const fn detect(first_code_word: u32) -> Option<Self> {
         match first_code_word {
             0x53EC_8B55 => Some(Self::UsCompact),
