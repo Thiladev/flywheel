@@ -112,6 +112,7 @@ pub fn auto_car() -> (Drivetrain, Car) {
                 downshift_rpm: (1000.0, 3000.0),
                 engine_torque: engine_spec().torque_curve,
                 upshift_load_margin: 1.25,
+                pedal_exponent: 1.0,
                 min_shift_interval: 0.7,
                 shift_time: 0.0,
             },

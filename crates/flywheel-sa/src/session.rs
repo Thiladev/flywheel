@@ -4,24 +4,21 @@
 //!
 //! Pure logic, no game memory: tested on any host.
 
-use flywheel_drivetrain::{Gear, Input, Output, ShiftOutcome, ShiftRequest};
+use flywheel_drivetrain::{
+    ClutchInput, DriverInput, Gear, GearboxType, Input, Output, Pedals, ShiftOutcome, ShiftRequest,
+    Vehicle, VehicleClass, Wants,
+};
 
-use crate::derive::{Kind, Setup, UNITS_TO_MS, build};
+use crate::derive::{UNITS_TO_MS, build};
 use crate::stock::VehicleInfo;
-
-/// The pedal moves this fast (full travel per second). A keyboard has two positions, and an
-/// engine that goes from idle to full throttle in one frame is not how a foot works.
-const THROTTLE_RISE: f64 = 4.0;
-const THROTTLE_FALL: f64 = 10.0;
-const CLUTCH_PRESS: f64 = 6.0;
-/// Releasing is slow enough to spend about half a second in the bite zone.
-const CLUTCH_RELEASE: f64 = 1.5;
 
 /// The most velocity change one call may return, per driven wheel (game units per frame). It is
 /// far above anything real; it only stops a bug from launching the car.
 const MAX_RETURNED: f64 = 0.02;
 /// Above this speed (m/s) the game's coast braking must be switched off.
 const MOVING: f64 = 0.5;
+/// A gas pedal pushed this far (either way) is asking for a direction.
+const PEDAL_DIRECTION: f64 = 0.2;
 /// The smallest gas pedal value that is not "released" to the game's wheel code (it brakes
 /// below 0.01).
 pub const GAS_FLOOR: f32 = 0.011;
@@ -37,20 +34,6 @@ const VOLUME_SWING: f64 = 2.5;
 /// Below this speed (rpm) the engine makes no sound: a stalled engine winds down to silence.
 const SILENT_BELOW_RPM: f64 = 50.0;
 
-/// The stall assist. A moving vehicle with a gear in and the engine running that lets the engine
-/// fall below idle gets its clutch pressed, as a driver would, and held until the driver revs the
-/// engine or presses the clutch. Dumping the clutch at a standstill still stalls, because the
-/// assist only starts while moving.
-const ASSIST_MIN_SPEED: f64 = 0.5;
-/// The assist starts when the engine falls below this multiple of the idle speed...
-const ASSIST_START: f64 = 0.95;
-/// ...and ends when the engine is revved above this multiple of it, or the clutch pedal is
-/// pressed this far.
-const ASSIST_END: f64 = 1.3;
-const ASSIST_END_PEDAL: f64 = 0.9;
-/// How fast (per second) the assisted clutch opens and closes.
-const ASSIST_OPEN_RATE: f64 = 10.0;
-const ASSIST_CLOSE_RATE: f64 = 1.5;
 /// How fast (seconds) the estimate of the game's unexplained deceleration follows.
 const RESIDUAL_FILTER_TIME: f64 = 0.3;
 
@@ -109,9 +92,8 @@ pub struct Response {
 
 /// Flywheel's state for one vehicle.
 pub struct Session {
-    setup: Setup,
-    throttle: f64,
-    clutch: f64,
+    setup: Vehicle,
+    pedals: Pedals,
     last: Option<Output>,
     speed: f64,
     returned: f64,
@@ -119,8 +101,6 @@ pub struct Session {
     notice: Option<(String, f64)>,
     logged_gear: Option<u8>,
     was_running: bool,
-    assist: f64,
-    assisting: bool,
     gas: f64,
     /// The last call's velocity and the velocity change the simulation asked for then, in game
     /// units, to see what the game did with it.
@@ -134,11 +114,15 @@ impl Session {
     ///
     /// # Errors
     /// When the vehicle's stock data cannot be turned into a drivetrain.
-    pub fn new(info: &VehicleInfo, kind: Kind, speed: f64) -> Result<Self, String> {
+    pub fn new(
+        info: &VehicleInfo,
+        class: VehicleClass,
+        speed: f64,
+        gearbox: GearboxType,
+    ) -> Result<Self, String> {
         Ok(Self {
-            setup: build(info, kind, speed)?,
-            throttle: 0.0,
-            clutch: 0.0,
+            setup: build(info, class, speed, gearbox)?,
+            pedals: Pedals::default(),
             last: None,
             speed,
             returned: 0.0,
@@ -146,8 +130,6 @@ impl Session {
             notice: None,
             logged_gear: None,
             was_running: true,
-            assist: 0.0,
-            assisting: false,
             gas: 0.0,
             previous: None,
             residual: 0.0,
@@ -159,7 +141,7 @@ impl Session {
         let output = self.last.as_ref()?;
         Some(Voice {
             rpm: output.engine_rpm(),
-            load: self.throttle,
+            load: self.pedals.throttle(),
             running: output.engine_running,
             limiter: output.limiter_active,
             cylinders: self.setup.cylinders,
@@ -172,12 +154,17 @@ impl Session {
     pub fn sound(&self) -> Option<Sound> {
         let output = self.last.as_ref()?;
         let revs = (output.engine_rpm() / self.setup.redline_rpm).clamp(0.0, 1.2);
-        let loudness = (0.25 + 0.4 * revs + 0.35 * self.throttle).clamp(0.0, 1.0);
+        let loudness = (0.25 + 0.4 * revs + 0.35 * self.pedals.throttle()).clamp(0.0, 1.0);
         Some(Sound {
             pitch: (PITCH_BASE + PITCH_SPAN * revs) as f32,
             volume_offset: (VOLUME_SWING * (2.0 * loudness - 1.0)) as f32,
             silent: output.engine_rpm() < SILENT_BELOW_RPM,
         })
+    }
+
+    /// How the driver changes gear in this session.
+    pub fn gearbox(&self) -> GearboxType {
+        self.setup.gearbox
     }
 
     /// The engine's peak torque, N·m, as worked out from the stock handling.
@@ -213,22 +200,36 @@ impl Session {
         let target = self
             .last
             .map_or(self.setup.drivetrain.gear(), |o| o.target_gear);
+        // The gearbox model turns what the driver did, and the pedals, into the gearbox's request.
+        let model = self.setup.gearbox;
+        let wants = if gas < -PEDAL_DIRECTION {
+            Wants::Reverse
+        } else if gas > PEDAL_DIRECTION {
+            Wants::Forward
+        } else {
+            Wants::Nothing
+        };
+        let shift = model.request(&DriverInput {
+            requested: controls.shift,
+            gear: target,
+            range: self.last.and_then(|o| o.range_limit),
+            forward_gears: self.setup.forward_gears,
+            wants,
+            speed,
+        });
         let demand = match target {
             Gear::Reverse | Gear::Neutral => gas.abs(),
             Gear::Forward(_) => gas,
         }
         .clamp(0.0, 1.0);
-        self.throttle = approach(self.throttle, demand, THROTTLE_RISE, THROTTLE_FALL, dt);
-        self.clutch = match controls.clutch_axis {
-            Some(axis) if axis.is_finite() => axis.clamp(0.0, 1.0),
-            _ => approach(
-                self.clutch,
-                if controls.clutch { 1.0 } else { 0.0 },
-                CLUTCH_PRESS,
-                CLUTCH_RELEASE,
-                dt,
-            ),
-        };
+        self.pedals.press_throttle(demand, dt);
+        self.pedals.press_clutch(
+            ClutchInput {
+                button: controls.clutch,
+                axis: controls.clutch_axis,
+            },
+            dt,
+        );
 
         // What the game did with the last frame's thrust, for the log.
         let velocity_units = f64::from(velocity);
@@ -242,12 +243,20 @@ impl Session {
             self.residual += blend * (seen - self.residual);
         }
         self.gas = gas;
-        self.update_assist(speed, dt);
+        if model.has_clutch_pedal() {
+            self.pedals
+                .update_assist(self.last.as_ref(), speed, self.setup.idle_rpm, dt);
+        }
 
         let input = Input {
-            throttle: self.throttle,
-            clutch: self.clutch.max(self.assist),
-            shift: controls.shift,
+            throttle: self.pedals.throttle(),
+            // A gearbox without a clutch pedal has a converter or the like to do the job.
+            clutch: if model.has_clutch_pedal() {
+                self.pedals.clutch_command()
+            } else {
+                0.0
+            },
+            shift,
             starter: controls.starter,
             wheel_speed: speed / radius,
             external_wheel_torque: -self.setup.resistance(speed) * radius,
@@ -260,9 +269,9 @@ impl Session {
         // with the road (once for a bike), so the share of one wheel is returned.
         let force = output.wheel_torque / radius - self.setup.resistance(speed);
         let delta_v = force / self.setup.mass * dt / UNITS_TO_MS;
-        let wheels = match self.setup.kind {
-            Kind::Bike => 1.0,
-            Kind::Car => f64::from(wheels_on_ground.max(1)),
+        let wheels = match self.setup.class {
+            VehicleClass::Bike => 1.0,
+            VehicleClass::Car => f64::from(wheels_on_ground.max(1)),
         };
         let returned = if delta_v.is_finite() {
             (delta_v / wheels).clamp(-MAX_RETURNED, MAX_RETURNED)
@@ -270,7 +279,7 @@ impl Session {
             0.0
         };
         self.returned = returned;
-        let wheels_pushing = if self.setup.kind == Kind::Bike {
+        let wheels_pushing = if self.setup.class == VehicleClass::Bike {
             1.0
         } else {
             wheels
@@ -292,31 +301,6 @@ impl Session {
         }
     }
 
-    /// Presses the clutch for a moving engine that is about to stall, and lets it out again once
-    /// the driver takes over.
-    fn update_assist(&mut self, speed: f64, dt: f64) {
-        let Some(output) = &self.last else {
-            return;
-        };
-        let rpm = output.engine_rpm();
-        let in_gear = matches!(output.target_gear, Gear::Forward(_) | Gear::Reverse);
-        let idle = self.setup.idle_rpm;
-        if !self.assisting {
-            self.assisting = in_gear
-                && output.engine_running
-                && speed.abs() > ASSIST_MIN_SPEED
-                && rpm < ASSIST_START * idle;
-        } else if rpm > ASSIST_END * idle
-            || self.clutch > ASSIST_END_PEDAL
-            || !in_gear
-            || !output.engine_running
-        {
-            self.assisting = false;
-        }
-        let target = if self.assisting { 1.0 } else { 0.0 };
-        self.assist = approach(self.assist, target, ASSIST_OPEN_RATE, ASSIST_CLOSE_RATE, dt);
-    }
-
     fn watch(&mut self, output: &Output, dt: f64) {
         if let Some((_, left)) = &mut self.notice {
             *left -= dt;
@@ -325,11 +309,10 @@ impl Session {
             self.notice = None;
         }
         if output.shift == ShiftOutcome::Rejected {
-            let text = if self.setup.kind == Kind::Car && self.clutch < 0.7 {
-                "Gear not selected: hold the clutch"
-            } else {
-                "Gear not available"
-            };
+            let text = self
+                .setup
+                .gearbox
+                .refusal(self.setup.manual, self.pedals.clutch());
             self.notice = Some((text.to_owned(), NOTICE_SECONDS));
         }
         if self.was_running && !output.engine_running {
@@ -355,41 +338,53 @@ impl Session {
              game_decel={:.1}",
             output.engine_rpm(),
             output.target_gear,
-            self.clutch,
-            self.throttle,
+            self.pedals.clutch(),
+            self.pedals.throttle(),
             self.speed * 3.6,
             output.wheel_torque,
             self.returned,
             output.clutch_locked,
             output.engine_running,
             self.gas,
-            self.assist,
+            self.pedals.assist(),
             self.residual,
         )]
     }
 
     /// Text for the overlay.
     pub fn overlay(&self) -> Vec<String> {
-        let mut lines = vec!["FLYWHEEL".to_owned()];
+        let model = self.setup.gearbox;
+        let mut lines = vec![format!(
+            "FLYWHEEL  {}",
+            model.id().replace('_', " ").to_uppercase()
+        )];
         let Some(output) = &self.last else {
             return lines;
         };
-        let gear = match output.target_gear {
-            Gear::Reverse => "R".to_owned(),
-            Gear::Neutral => "N".to_owned(),
-            Gear::Forward(n) => n.to_string(),
-        };
+        let gear = model.gear_label(
+            output.target_gear,
+            output.range_limit,
+            self.setup.forward_gears,
+        );
         let rpm = if output.engine_running {
             format!("{:.0}", output.engine_rpm())
         } else {
             "off".to_owned()
         };
-        lines.push(format!(
-            "{rpm} / {:.0} rpm   gear {gear}   clutch {:.0}%   throttle {:.0}%",
-            self.setup.redline_rpm,
-            self.clutch * 100.0,
-            self.throttle * 100.0,
-        ));
+        lines.push(if model.has_clutch_pedal() {
+            format!(
+                "{rpm} / {:.0} rpm   gear {gear}   clutch {:.0}%   throttle {:.0}%",
+                self.setup.redline_rpm,
+                self.pedals.clutch() * 100.0,
+                self.pedals.throttle() * 100.0,
+            )
+        } else {
+            format!(
+                "{rpm} / {:.0} rpm   gear {gear}   throttle {:.0}%",
+                self.setup.redline_rpm,
+                self.pedals.throttle() * 100.0,
+            )
+        });
         lines.push(format!(
             "{:.0} km/h   wheel torque {:.0} Nm{}",
             self.speed * 3.6,
@@ -402,7 +397,7 @@ impl Session {
         ));
         if !output.engine_running {
             lines.push("STALLED: hold F8 to start".to_owned());
-        } else if self.assisting {
+        } else if self.pedals.assisting() {
             lines.push("Stall assist: clutch held. Rev the engine to drive on".to_owned());
         } else if let Some((text, _)) = &self.notice {
             lines.push(text.clone());
@@ -414,15 +409,6 @@ impl Session {
     #[cfg(test)]
     fn output(&self) -> Output {
         self.last.expect("driven at least once")
-    }
-}
-
-/// Moves `value` toward `target` at `rise` per second going up and `fall` per second going down.
-fn approach(value: f64, target: f64, rise: f64, fall: f64, dt: f64) -> f64 {
-    if target > value {
-        (value + rise * dt).min(target)
-    } else {
-        (value - fall * dt).max(target)
     }
 }
 
@@ -450,12 +436,25 @@ mod tests {
     }
 
     impl World {
-        fn new(info: &VehicleInfo, kind: Kind, kmh: f64) -> Self {
-            let session = Session::new(info, kind, kmh / 3.6).unwrap();
+        fn new(info: &VehicleInfo, kind: VehicleClass, kmh: f64) -> Self {
+            Self::with_gearbox(info, kind, kmh, GearboxType::MANUAL)
+        }
+
+        fn automatic(info: &VehicleInfo, kind: VehicleClass, kmh: f64) -> Self {
+            Self::with_gearbox(info, kind, kmh, GearboxType::HYDRAULIC_AUTOMATIC)
+        }
+
+        fn with_gearbox(
+            info: &VehicleInfo,
+            kind: VehicleClass,
+            kmh: f64,
+            gearbox: GearboxType,
+        ) -> Self {
+            let session = Session::new(info, kind, kmh / 3.6, gearbox).unwrap();
             Self {
                 session,
                 velocity: (kmh / 3.6 / UNITS_TO_MS) as f32,
-                wheels: if kind == Kind::Bike { 1 } else { 2 },
+                wheels: if kind == VehicleClass::Bike { 1 } else { 2 },
                 gas: 0.0,
                 controls: Controls::default(),
                 last: Response {
@@ -499,7 +498,7 @@ mod tests {
         fn select(&mut self, gear: Gear) {
             self.controls.clutch = true;
             self.run(0.3);
-            if self.session.setup.kind == Kind::Bike {
+            if self.session.setup.class == VehicleClass::Bike {
                 // Sequential: up from neutral, once per gear.
                 let ups = match gear {
                     Gear::Forward(n) => n,
@@ -552,7 +551,7 @@ mod tests {
     fn a_car_pulls_away_shifts_through_the_gears_and_reaches_its_stock_top_speed() {
         let info = broadway();
         let stock_top = f64::from(info.max_velocity) * UNITS_TO_MS * 3.6;
-        let mut world = World::new(&info, Kind::Car, 0.0);
+        let mut world = World::new(&info, VehicleClass::Car, 0.0);
         world.select(Gear::Forward(1));
         let launch = world.accelerate_to(100.0, 6000.0, 20.0);
         assert!(
@@ -575,7 +574,7 @@ mod tests {
     fn a_bike_reaches_its_stock_top_speed_too() {
         let info = hpv1000();
         let stock_top = f64::from(info.max_velocity) * UNITS_TO_MS * 3.6;
-        let mut world = World::new(&info, Kind::Bike, 0.0);
+        let mut world = World::new(&info, VehicleClass::Bike, 0.0);
         world.select(Gear::Forward(1));
         world.accelerate_to(500.0, 10_000.0, 90.0);
         let top = world.kmh();
@@ -590,7 +589,7 @@ mod tests {
         // Stock: 1000 * engine acceleration * (1 + 3) m/s2 per driven wheel, so about 12.8 for
         // the Broadway's two driven wheels. The simulation also has to spin up the engine, which
         // in first gear weighs like extra mass, so it launches a little softer.
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Forward(1));
         world.gas = 1.0;
         world.run(1.0);
@@ -605,7 +604,8 @@ mod tests {
     fn the_returned_thrust_is_shared_between_the_driven_wheels_in_contact() {
         let info = broadway();
         let drive = |wheels: u8| {
-            let mut session = Session::new(&info, Kind::Car, 20.0).unwrap();
+            let mut session =
+                Session::new(&info, VehicleClass::Car, 20.0, GearboxType::MANUAL).unwrap();
             let mut response = None;
             for _ in 0..30 {
                 response = Some(session.drive(STEP, 1.0, 0.4, wheels, &Controls::default()));
@@ -622,7 +622,8 @@ mod tests {
     fn a_bike_does_not_divide_its_thrust() {
         let info = hpv1000();
         let drive = |wheels: u8| {
-            let mut session = Session::new(&info, Kind::Bike, 20.0).unwrap();
+            let mut session =
+                Session::new(&info, VehicleClass::Bike, 20.0, GearboxType::MANUAL).unwrap();
             let mut response = None;
             for _ in 0..30 {
                 response = Some(session.drive(STEP, 1.0, 0.4, wheels, &Controls::default()));
@@ -634,7 +635,7 @@ mod tests {
 
     #[test]
     fn releasing_the_clutch_in_gear_at_a_standstill_stalls_the_engine() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Forward(1));
         world.gas = 0.0;
         world.run(3.0);
@@ -659,7 +660,7 @@ mod tests {
 
     #[test]
     fn the_engine_idles_in_neutral_and_the_car_does_not_move() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.run(3.0);
         let rpm = world.rpm();
         assert!((700.0..1100.0).contains(&rpm), "{rpm}");
@@ -671,7 +672,7 @@ mod tests {
 
     #[test]
     fn gear_keys_move_between_reverse_neutral_and_the_gears() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.controls.clutch = true;
         world.run(0.3);
         for (request, byte) in [
@@ -690,7 +691,7 @@ mod tests {
 
     #[test]
     fn a_gear_without_the_clutch_is_refused_and_the_driver_is_told() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.controls.shift = ShiftRequest::Gear(Gear::Forward(1));
         world.frame();
         assert_eq!(world.session.output().shift, ShiftOutcome::Rejected);
@@ -715,20 +716,20 @@ mod tests {
 
     #[test]
     fn reverse_goes_backwards_on_the_reverse_key() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Reverse);
         world.gas = -1.0;
         world.run(4.0);
         assert!(world.kmh() < -10.0, "{} km/h", world.kmh());
         assert_eq!(world.last.gear_byte, 0);
         // With the manual pedals the accelerator itself drives reverse gear.
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Reverse);
         world.gas = 1.0;
         world.run(4.0);
         assert!(world.kmh() < -10.0, "{} km/h", world.kmh());
         // In a forward gear a negative gas (the game's reverse key) does nothing.
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Forward(1));
         world.gas = -1.0;
         world.run(4.0);
@@ -741,7 +742,7 @@ mod tests {
 
     #[test]
     fn lifting_off_in_gear_slows_the_car_through_engine_braking_and_drag() {
-        let mut world = World::new(&broadway(), Kind::Car, 100.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 100.0);
         world.gas = 0.0;
         world.run(0.5);
         assert!(world.last.returned < 0.0);
@@ -755,7 +756,7 @@ mod tests {
 
     #[test]
     fn with_the_clutch_in_the_car_coasts_on_drag_alone() {
-        let mut world = World::new(&broadway(), Kind::Car, 100.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 100.0);
         world.controls.clutch = true;
         world.run(1.0);
         let start = world.kmh();
@@ -767,10 +768,10 @@ mod tests {
 
     #[test]
     fn the_stock_coast_brake_is_only_left_on_when_stopped() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.run(1.0);
         assert!(!world.last.defeat_coast_brake);
-        let mut world = World::new(&broadway(), Kind::Car, 40.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 40.0);
         world.run(0.2);
         assert!(world.last.defeat_coast_brake);
     }
@@ -779,7 +780,8 @@ mod tests {
     fn frame_rate_does_not_change_the_car() {
         let info = broadway();
         let speed_after = |fps: f64| {
-            let mut session = Session::new(&info, Kind::Car, 0.0).unwrap();
+            let mut session =
+                Session::new(&info, VehicleClass::Car, 0.0, GearboxType::MANUAL).unwrap();
             let mut velocity = 0.0f32;
             let step = (50.0 / fps) as f32;
             let controls = |clutch| Controls {
@@ -817,7 +819,8 @@ mod tests {
 
     #[test]
     fn nonsense_from_the_game_does_not_reach_the_result() {
-        let mut session = Session::new(&broadway(), Kind::Car, 0.0).unwrap();
+        let mut session =
+            Session::new(&broadway(), VehicleClass::Car, 0.0, GearboxType::MANUAL).unwrap();
         for (step, gas, velocity) in [
             (f32::NAN, 1.0, 0.0),
             (0.0, 1.0, 0.0),
@@ -834,7 +837,7 @@ mod tests {
 
     #[test]
     fn the_overlay_shows_rpm_gear_and_clutch() {
-        let mut world = World::new(&broadway(), Kind::Car, 60.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 60.0);
         world.controls.clutch = true;
         world.run(0.5);
         let text = world.session.overlay().join("\n");
@@ -846,7 +849,7 @@ mod tests {
 
     #[test]
     fn it_logs_on_a_gear_change_and_then_every_few_frames() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         let mut lines = 0;
         for _ in 0..60 {
             world.frame();
@@ -858,7 +861,7 @@ mod tests {
 
     #[test]
     fn the_engine_note_follows_the_revs() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         assert!(world.session.sound().is_none());
         world.run(2.0);
         let idle = world.session.sound().unwrap();
@@ -889,7 +892,7 @@ mod tests {
 
     #[test]
     fn a_shift_is_audible_as_the_pitch_dropping() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Forward(1));
         world.gas = 1.0;
         world.run(3.0);
@@ -908,7 +911,7 @@ mod tests {
 
     #[test]
     fn a_stalled_engine_dies_away_to_silence() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Forward(1));
         world.run(0.2);
         assert!(!world.session.sound().unwrap().silent);
@@ -921,7 +924,7 @@ mod tests {
     fn rolling_to_a_stop_in_gear_does_not_stall_the_engine_on_the_way() {
         // The game slows the car by more than the idle governor can hold, as it did in the
         // real game: 2nd gear, throttle released, from 40 km/h.
-        let mut world = World::new(&broadway(), Kind::Car, 40.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 40.0);
         world.extra_decel = 4.0;
         for _ in 0..(8.0 * 60.0) as usize {
             world.frame();
@@ -940,54 +943,54 @@ mod tests {
     #[test]
     fn the_assist_does_not_interfere_with_normal_driving_or_a_standstill() {
         // Cruising, accelerating and shifting never trigger it.
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Forward(1));
         world.accelerate_to(120.0, 6000.0, 30.0);
-        assert!(!world.session.assisting);
+        assert!(!world.session.pedals.assisting());
 
         // Dumping the clutch at a standstill still stalls.
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Forward(2));
         world.run(3.0);
         assert!(!world.session.output().engine_running);
-        assert!(!world.session.assisting);
+        assert!(!world.session.pedals.assisting());
     }
 
     #[test]
     fn after_the_assist_the_driver_can_pull_away_again_by_pressing_the_throttle() {
-        let mut world = World::new(&broadway(), Kind::Car, 40.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 40.0);
         world.extra_decel = 4.0;
         world.run(5.0);
-        assert!(world.session.assisting);
+        assert!(world.session.pedals.assisting());
         assert!(world.session.output().engine_running);
         world.gas = 1.0;
         world.run(4.0);
-        assert!(!world.session.assisting);
+        assert!(!world.session.pedals.assisting());
         assert!(world.kmh() > 20.0, "{} km/h", world.kmh());
     }
 
     #[test]
     fn a_clutch_pedal_axis_is_used_as_it_is() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.controls.clutch_axis = Some(0.55);
         world.frame();
-        assert_eq!(world.session.clutch, 0.55);
+        assert_eq!(world.session.pedals.clutch(), 0.55);
         world.controls.clutch_axis = Some(0.0);
         world.frame();
-        assert_eq!(world.session.clutch, 0.0);
+        assert_eq!(world.session.pedals.clutch(), 0.0);
         // Pressed and let out in a frame, where a button would take a while.
         world.controls.clutch_axis = Some(1.0);
         world.frame();
-        assert_eq!(world.session.clutch, 1.0);
+        assert_eq!(world.session.pedals.clutch(), 1.0);
         world.controls.clutch_axis = Some(f64::NAN);
         world.controls.clutch = false;
         world.run(1.0);
-        assert!(world.session.clutch < 0.01);
+        assert!(world.session.pedals.clutch() < 0.01);
     }
 
     #[test]
     fn a_pedal_can_feather_the_clutch_into_a_smooth_start() {
-        let mut world = World::new(&broadway(), Kind::Car, 0.0);
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.controls.clutch_axis = Some(1.0);
         world.run(0.3);
         world.controls.shift = ShiftRequest::Gear(Gear::Forward(1));
@@ -1003,5 +1006,296 @@ mod tests {
         world.run(3.0);
         assert!(world.session.output().engine_running);
         assert!(world.kmh() > 5.0, "{} km/h", world.kmh());
+    }
+
+    // ---- automatic ----
+
+    fn gear_of(world: &World) -> Gear {
+        world.session.output().target_gear
+    }
+
+    #[test]
+    fn an_automatic_is_in_drive_and_shifts_itself_up_to_the_stock_top_speed() {
+        let info = broadway();
+        let stock_top = f64::from(info.max_velocity) * UNITS_TO_MS * 3.6;
+        let mut world = World::automatic(&info, VehicleClass::Car, 0.0);
+        world.run(0.2);
+        assert_eq!(gear_of(&world), Gear::Forward(1));
+        world.gas = 1.0;
+        let mut time = 0.0;
+        while world.kmh() < 100.0 && time < 20.0 {
+            world.frame();
+            time += DT;
+        }
+        assert!((3.0..12.0).contains(&time), "0 to 100 km/h took {time} s");
+        assert!(
+            matches!(gear_of(&world), Gear::Forward(g) if g >= 3),
+            "{:?}",
+            gear_of(&world)
+        );
+        world.run(60.0);
+        assert!(
+            (0.85 * stock_top..1.02 * stock_top).contains(&world.kmh()),
+            "top speed {} km/h, stock {stock_top}",
+            world.kmh()
+        );
+        assert_eq!(world.last.gear_byte, info.gear_count);
+    }
+
+    #[test]
+    fn an_automatic_creeps_and_does_not_stall_held_still_by_the_brakes() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 0.0);
+        // The brakes hold the car, as a foot would at a light.
+        world.extra_decel = 6.0;
+        world.run(10.0);
+        assert!(world.session.output().engine_running);
+        assert!(
+            world.rpm() > 0.8 * world.session.setup.idle_rpm,
+            "{} rpm",
+            world.rpm()
+        );
+        // Let go of the brake: it creeps away without the throttle.
+        world.extra_decel = 0.0;
+        world.run(4.0);
+        assert!(
+            world.kmh() > 1.0 && world.kmh() < 12.0,
+            "{} km/h",
+            world.kmh()
+        );
+    }
+
+    #[test]
+    fn an_automatic_slowing_to_a_stop_downshifts_and_never_stalls() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 80.0);
+        world.run(0.5);
+        world.gas = 0.0;
+        world.extra_decel = 3.0;
+        for _ in 0..(40.0 / DT) as usize {
+            world.frame();
+            assert!(
+                world.session.output().engine_running,
+                "stalled at {} km/h",
+                world.kmh()
+            );
+        }
+        assert!(world.kmh() < 1.0);
+        assert_eq!(gear_of(&world), Gear::Forward(1));
+    }
+
+    #[test]
+    fn an_automatic_goes_into_reverse_on_the_reverse_key_and_back_to_drive_on_the_accelerator() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 0.0);
+        world.run(0.5);
+        // The reverse key at a standstill is a negative gas in the stock game.
+        world.gas = -1.0;
+        world.run(4.0);
+        assert_eq!(gear_of(&world), Gear::Reverse);
+        assert!(world.kmh() < -3.0, "{} km/h", world.kmh());
+        // The brake brings it to a stop (the game turns the accelerator into the brake while
+        // rolling back), and then the accelerator is a positive gas again.
+        world.velocity = 0.0;
+        world.gas = 1.0;
+        world.run(3.0);
+        assert!(matches!(gear_of(&world), Gear::Forward(_)));
+        assert!(world.kmh() > 3.0, "{} km/h", world.kmh());
+    }
+
+    /// The lever's position as the overlay shows it.
+    fn lever(world: &World) -> String {
+        let output = world.session.output();
+        world.session.setup.gearbox.gear_label(
+            output.target_gear,
+            output.range_limit,
+            world.session.setup.forward_gears,
+        )
+    }
+
+    fn press(world: &mut World, request: ShiftRequest) {
+        world.controls.shift = request;
+        world.frame();
+        world.run(0.5);
+    }
+
+    #[test]
+    fn the_lever_goes_through_drive_3_2_1_and_back() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 0.0);
+        world.run(0.5);
+        // The Broadway has four gears: drive is the fourth.
+        assert!(lever(&world).starts_with('D'), "{}", lever(&world));
+        for range in [3, 2, 1] {
+            press(&mut world, ShiftRequest::Down);
+            assert_eq!(world.session.output().range_limit, Some(range));
+            assert!(
+                lever(&world).starts_with(&range.to_string()),
+                "{}",
+                lever(&world)
+            );
+        }
+        // 1 is the last position.
+        press(&mut world, ShiftRequest::Down);
+        assert_eq!(world.session.output().range_limit, Some(1));
+        for range in [2, 3, 4] {
+            press(&mut world, ShiftRequest::Up);
+            assert_eq!(world.session.output().range_limit, Some(range));
+        }
+        press(&mut world, ShiftRequest::Up);
+        assert_eq!(world.session.output().range_limit, Some(4));
+        // Nothing was refused on the way.
+        assert!(world.session.notice.is_none());
+    }
+
+    #[test]
+    fn neutral_and_reverse_are_their_own_keys_and_up_leaves_them_for_drive() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 0.0);
+        world.run(0.5);
+        press(&mut world, ShiftRequest::Gear(Gear::Neutral));
+        assert_eq!(gear_of(&world), Gear::Neutral);
+        // In neutral the throttle revs the engine and nothing reaches the wheels.
+        world.gas = 1.0;
+        world.run(1.0);
+        assert!(world.rpm() > 3000.0, "{} rpm", world.rpm());
+        assert_eq!(world.session.output().wheel_torque, 0.0);
+        world.gas = 0.0;
+        world.velocity = 0.0;
+        press(&mut world, ShiftRequest::Down);
+        assert_eq!(gear_of(&world), Gear::Reverse);
+        world.velocity = 0.0;
+        press(&mut world, ShiftRequest::Up);
+        assert_eq!(gear_of(&world), Gear::Neutral);
+        press(&mut world, ShiftRequest::Up);
+        assert!(matches!(gear_of(&world), Gear::Forward(_)));
+        assert!(lever(&world).starts_with('D'));
+        // A gear key (an H-pattern shifter, bound to gear 2) selects that range.
+        press(&mut world, ShiftRequest::Gear(Gear::Forward(2)));
+        assert_eq!(world.session.output().range_limit, Some(2));
+        assert!(world.session.notice.is_none());
+    }
+
+    #[test]
+    fn an_automatic_refuses_reverse_at_speed_with_a_clear_message() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 60.0);
+        world.run(0.3);
+        world.controls.shift = ShiftRequest::Gear(Gear::Reverse);
+        world.frame();
+        world.run(0.1);
+        assert!(matches!(gear_of(&world), Gear::Forward(_)));
+        let text = world.session.overlay().join("\n");
+        assert!(text.contains("Stop before changing direction"), "{text}");
+    }
+
+    #[test]
+    fn an_automatic_ignores_the_clutch() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 0.0);
+        world.controls.clutch = true;
+        world.gas = 1.0;
+        world.run(3.0);
+        assert!(world.kmh() > 5.0, "{} km/h", world.kmh());
+        assert!(!world.session.overlay().join("\n").contains("clutch"));
+    }
+
+    #[test]
+    fn a_vehicle_joined_while_rolling_is_in_drive_with_the_engine_matching() {
+        let world = World::automatic(&broadway(), VehicleClass::Car, 90.0);
+        assert!(matches!(world.session.setup.drivetrain.gear(), Gear::Forward(g) if g >= 2));
+        let backwards = World::automatic(&broadway(), VehicleClass::Car, -8.0);
+        assert_eq!(backwards.session.setup.drivetrain.gear(), Gear::Reverse);
+    }
+
+    #[test]
+    fn an_automatic_bike_and_a_diesel_work_too() {
+        let mut bike = World::automatic(&hpv1000(), VehicleClass::Bike, 0.0);
+        bike.run(0.3);
+        bike.gas = 1.0;
+        bike.run(8.0);
+        assert!(bike.kmh() > 100.0, "{} km/h", bike.kmh());
+        let mut regina = World::automatic(&regina(), VehicleClass::Car, 0.0);
+        regina.run(0.3);
+        regina.gas = 1.0;
+        regina.run(15.0);
+        assert!(regina.kmh() > 80.0, "{} km/h", regina.kmh());
+    }
+
+    #[test]
+    fn on_a_lift_off_drive_holds_its_gear_until_the_engine_would_fall_to_about_idle() {
+        // What hydraulic-era automatics do (their coast-down shifts come near idle speed), and it
+        // is why they had a lever with 3, 2 and 1.
+        for (info, kind) in [
+            (broadway(), VehicleClass::Car),
+            (regina(), VehicleClass::Car),
+            (hpv1000(), VehicleClass::Bike),
+        ] {
+            let top = info.gear_count;
+            let mut world = World::automatic(&info, kind, 100.0);
+            world.run(1.0);
+            world.gas = 1.0;
+            world.run(20.0);
+            assert_eq!(gear_of(&world), Gear::Forward(top));
+            world.gas = 0.0;
+            let idle = world.session.setup.idle_rpm;
+            let redline = world.session.setup.redline_rpm;
+            let mut first = None;
+            for _ in 0..(90.0 / DT) as usize {
+                world.frame();
+                if first.is_none() && gear_of(&world) != Gear::Forward(top) {
+                    first = Some(world.rpm());
+                }
+            }
+            let rpm = first.expect("it never downshifted");
+            assert!(
+                (idle..0.25 * redline).contains(&rpm),
+                "{kind:?}: first downshift with the engine at {rpm:.0} rpm (idle {idle:.0}, redline {redline:.0})"
+            );
+            assert!(world.session.output().engine_running);
+            assert_eq!(gear_of(&world), Gear::Forward(1));
+        }
+    }
+
+    #[test]
+    fn a_lower_range_gives_engine_braking() {
+        let slowed_after = |range_presses: usize| {
+            let mut world = World::automatic(&broadway(), VehicleClass::Car, 70.0);
+            world.run(1.0);
+            world.gas = 0.0;
+            for _ in 0..range_presses {
+                press(&mut world, ShiftRequest::Down);
+            }
+            let before = world.kmh();
+            world.run(3.0);
+            (before - world.kmh(), gear_of(&world))
+        };
+        let (drive, _) = slowed_after(0);
+        let (second, gear) = slowed_after(2);
+        assert_eq!(gear, Gear::Forward(2));
+        // Over 3 s: about half a metre per second squared more (the engine's friction through an
+        // unlocked converter; a lock-up clutch would add to it).
+        assert!(
+            second > drive + 3.0,
+            "range 2 slowed {second:.1} km/h, drive {drive:.1}"
+        );
+    }
+
+    #[test]
+    fn a_lower_range_chosen_too_fast_waits_for_the_speed_and_never_over_revs() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 140.0);
+        world.run(1.0);
+        world.gas = 0.0;
+        let redline = world.session.setup.redline_rpm;
+        for _ in 0..3 {
+            press(&mut world, ShiftRequest::Down);
+        }
+        assert_eq!(world.session.output().range_limit, Some(1));
+        // It is still in a high gear: first would scream.
+        assert!(
+            matches!(gear_of(&world), Gear::Forward(g) if g >= 3),
+            "{:?}",
+            gear_of(&world)
+        );
+        let mut highest = 0.0f64;
+        for _ in 0..(40.0 / DT) as usize {
+            world.frame();
+            highest = highest.max(world.rpm());
+        }
+        assert!(highest < 1.02 * redline, "reached {highest:.0} rpm");
+        assert_eq!(gear_of(&world), Gear::Forward(1));
     }
 }

@@ -62,6 +62,9 @@ pub struct Output {
     pub gear: Gear,
     /// The gear being shifted into, or the current gear.
     pub target_gear: Gear,
+    /// The range selected on a gearbox that has them (an automatic's drive, 3, 2 and 1): the
+    /// highest gear it may use. `None` for any other gearbox.
+    pub range_limit: Option<u8>,
     /// The clutch is gripping: engine and gearbox turn as one.
     pub clutch_locked: bool,
     /// Engine speed minus the gearbox input speed, rad/s. Zero when locked or in neutral.
@@ -243,6 +246,7 @@ impl Drivetrain {
             limiter_active: self.power.limiter_active(),
             gear: self.gearbox.gear(),
             target_gear: self.gearbox.target(),
+            range_limit: self.gearbox.range_limit(),
             clutch_locked: self.locked,
             slip_speed: if ratio == 0.0 || self.locked {
                 0.0

@@ -9,14 +9,15 @@ use std::{
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
+use flywheel_drivetrain::GearboxType;
 use retour::GenericDetour;
 
 use crate::{
     api,
-    derive::{Kind, UNITS_TO_MS},
+    derive::{UNITS_TO_MS, class_for_vehicle_type},
     devices::Devices,
     game::{Transmission, Vehicle},
-    input::{Action, Bindings, DEFAULT_CONFIG, Mapper},
+    input::{self, Action, Bindings, DEFAULT_CONFIG, Mapper},
     session::{Controls, GAS_FLOOR, Response, Session, Sound},
     sound,
     stock::{Sample, Tracker, VehicleInfo},
@@ -124,6 +125,8 @@ struct Flywheel {
     /// The controller's left bumper is held: its left trigger is the clutch, not the brake.
     brake_masked: bool,
     pad_connected: bool,
+    /// The gearbox chosen with the switch key, if it was used; otherwise the setting's.
+    gearbox: Option<GearboxType>,
     session: Option<Active>,
     /// A car the session could not be built for, so that the attempt is not repeated every frame.
     failed: Option<(usize, i16)>,
@@ -136,6 +139,17 @@ struct Active {
 }
 
 impl Flywheel {
+    /// The gearbox the next vehicle gets: the driver's choice, else the setting's.
+    fn gearbox(&self) -> GearboxType {
+        self.gearbox.unwrap_or_else(|| {
+            self.input
+                .as_ref()
+                .map_or(GearboxType::HYDRAULIC_AUTOMATIC, |input| {
+                    input.mapper.bindings().transmission
+                })
+        })
+    }
+
     const fn new() -> Self {
         Self {
             enabled: true,
@@ -148,6 +162,7 @@ impl Flywheel {
             },
             brake_masked: false,
             pad_connected: false,
+            gearbox: None,
             session: None,
             failed: None,
         }
@@ -277,7 +292,7 @@ fn drive_with_flywheel(
     }
     // SAFETY: `car` is the live player vehicle.
     let (model, vehicle_type) = unsafe { ((*car).model_index, (*car).vehicle_type) };
-    let kind = Kind::from_vehicle_type(vehicle_type)?;
+    let kind = class_for_vehicle_type(vehicle_type)?;
     let key = (car as usize, model);
     if flywheel.failed == Some(key) {
         return None;
@@ -293,10 +308,11 @@ fn drive_with_flywheel(
         // SAFETY: `car` is the live player vehicle and `this` its transmission.
         let info = unsafe { vehicle_info(car, this) };
         let speed = f64::from(velocity) * UNITS_TO_MS;
-        match Session::new(&info, kind, speed) {
+        let gearbox = flywheel.gearbox();
+        match Session::new(&info, kind, speed, gearbox) {
             Ok(session) => {
                 tracing::info!(
-                    "flywheel takes over vehicle {model} ({kind:?}) at {:.0} km/h, peak torque {:.0} Nm",
+                    "flywheel takes over vehicle {model} ({kind:?}, {gearbox:?}) at {:.0} km/h, peak torque {:.0} Nm",
                     speed * 3.6,
                     session.peak_torque()
                 );
@@ -463,6 +479,12 @@ fn draw_overlay() {
         if input_frame.shift != flywheel_drivetrain::ShiftRequest::None {
             flywheel.controls.shift = input_frame.shift;
         }
+        if input_frame.switch_gearbox {
+            let next = flywheel.gearbox().next();
+            flywheel.gearbox = Some(next);
+            flywheel.session = None;
+            tracing::info!("gearbox switched to {next:?}");
+        }
         if input_frame.toggle {
             flywheel.enabled = !flywheel.enabled;
             flywheel.session = None;
@@ -483,23 +505,34 @@ fn draw_overlay() {
 
         let driving = flywheel.session.as_ref().map(|active| {
             let mut lines = active.session.overlay();
+            let model = active.session.gearbox();
             if flywheel.pad_connected {
-                lines.push(
-                    "Pad: hold LB + squeeze LT clutch  D-pad shift/N/R  Back start".to_owned(),
-                );
+                lines.push(input::pad_help(model));
             }
             if let Some(input) = &flywheel.input {
-                let b = input.mapper.bindings();
-                lines.push(format!(
-                    "Clutch {}  Gear {}/{}  Neutral {}  Reverse {}  Start {}  Stock {}",
-                    b.describe(Action::Clutch),
-                    b.describe(Action::GearUp),
-                    b.describe(Action::GearDown),
-                    b.describe(Action::Neutral),
-                    b.describe(Action::Reverse),
-                    b.describe(Action::Starter),
-                    b.describe(Action::Toggle),
-                ));
+                let bindings = input.mapper.bindings();
+                let describe = |actions: &[Action]| {
+                    actions
+                        .iter()
+                        .map(|&action| bindings.describe(action))
+                        .collect::<Vec<_>>()
+                        .join("/")
+                };
+                // What the model uses, then what every model has.
+                let mut help: Vec<String> = model
+                    .controls()
+                    .iter()
+                    .map(|(label, controls)| {
+                        let actions: Vec<Action> = controls
+                            .iter()
+                            .flat_map(|&control| Action::for_control(control).iter().copied())
+                            .collect();
+                        format!("{label} {}", describe(&actions))
+                    })
+                    .collect();
+                help.push(format!("Gearbox {}", describe(&[Action::SwitchGearbox])));
+                help.push(format!("Stock {}", describe(&[Action::Toggle])));
+                lines.push(help.join("  "));
             }
             lines
         });
@@ -545,11 +578,12 @@ fn draw_overlay() {
 /// `mask_brake` is set while the controller's trigger is being used as the clutch.
 pub fn manual_pedals_for(car: *mut Vehicle) -> Option<bool> {
     let flywheel = flywheel();
+    // A gearbox that picks the direction itself (an automatic) keeps the game's own pedals: the
+    // reverse key selects reverse at a standstill.
     let manual = flywheel.enabled
-        && flywheel
-            .session
-            .as_ref()
-            .is_some_and(|active| active.car == car as usize)
+        && flywheel.session.as_ref().is_some_and(|active| {
+            active.car == car as usize && !active.session.gearbox().picks_direction_from_pedals()
+        })
         && flywheel
             .input
             .as_ref()

@@ -11,7 +11,7 @@
 
 use std::fmt::Write as _;
 
-use flywheel_drivetrain::{Gear, ShiftRequest};
+use flywheel_drivetrain::{Gear, GearboxType, LeverControl, ShiftRequest};
 
 /// A thing the driver can do besides the pedals and steering the game already handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -28,10 +28,12 @@ pub enum Action {
     Starter,
     /// Switch Flywheel off and on, to compare with the stock driving.
     Toggle,
+    /// Switch the vehicle between an automatic and a manual gearbox.
+    SwitchGearbox,
 }
 
 impl Action {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Clutch,
         Self::GearUp,
         Self::GearDown,
@@ -45,6 +47,7 @@ impl Action {
         Self::Gear(6),
         Self::Starter,
         Self::Toggle,
+        Self::SwitchGearbox,
     ];
 
     /// The name used in the configuration file.
@@ -58,6 +61,27 @@ impl Action {
             Self::Gear(n) => format!("gear_{n}"),
             Self::Starter => "starter".to_owned(),
             Self::Toggle => "toggle".to_owned(),
+            Self::SwitchGearbox => "switch_gearbox".to_owned(),
+        }
+    }
+
+    /// The actions that work a gearbox's control.
+    pub fn for_control(control: LeverControl) -> &'static [Self] {
+        match control {
+            LeverControl::Clutch => &[Self::Clutch],
+            LeverControl::GearUp => &[Self::GearUp],
+            LeverControl::GearDown => &[Self::GearDown],
+            LeverControl::Neutral => &[Self::Neutral],
+            LeverControl::Reverse => &[Self::Reverse],
+            LeverControl::GearNumber => &[
+                Self::Gear(1),
+                Self::Gear(2),
+                Self::Gear(3),
+                Self::Gear(4),
+                Self::Gear(5),
+                Self::Gear(6),
+            ],
+            LeverControl::Starter => &[Self::Starter],
         }
     }
 
@@ -133,6 +157,31 @@ pub struct PadState {
     /// The `XINPUT_GAMEPAD_*` button bits.
     pub buttons: u16,
     pub left_trigger: u8,
+}
+
+/// The controller's fixed layout as the overlay describes it, for a gearbox that uses these
+/// controls: the clutch only if the gearbox has one.
+pub fn pad_help(gearbox: GearboxType) -> String {
+    let uses = |wanted: LeverControl| {
+        gearbox
+            .controls()
+            .iter()
+            .any(|(_, controls)| controls.contains(&wanted))
+    };
+    let shift_label = gearbox
+        .controls()
+        .iter()
+        .find(|(_, controls)| controls.contains(&LeverControl::GearUp))
+        .map_or("Shift", |(label, _)| *label);
+    let mut parts = Vec::new();
+    if uses(LeverControl::Clutch) {
+        parts.push("hold LB + squeeze LT clutch".to_owned());
+    }
+    parts.push(format!("D-pad up/down {shift_label}, right N, left R"));
+    if uses(LeverControl::Starter) {
+        parts.push("Back start".to_owned());
+    }
+    format!("Pad: {}", parts.join("  "))
 }
 
 impl PadState {
@@ -230,6 +279,8 @@ pub struct Bindings {
     /// drives whichever way the gear selected goes. Off, the game's own pedal logic stays (the
     /// brake key reverses when stopped).
     pub manual_pedals: bool,
+    /// The gearbox a vehicle starts with.
+    pub transmission: GearboxType,
 }
 
 /// The configuration file as first written.
@@ -266,41 +317,61 @@ gear_5    = []
 gear_6    = []
 starter   = ["key:F8"]
 toggle    = ["key:F9"]
+switch_gearbox = ["key:F7"]
+
+# The gearbox a vehicle starts with: "hydraulic_automatic" or "manual". The switch_gearbox key changes it
+# for the car you are in (and stays for the next ones until the game is restarted).
+# An automatic has no clutch. Its lever has reverse, neutral, drive and the 3, 2 and 1 ranges:
+# gear_up / gear_down move along the ranges (down from drive is 3, then 2, then 1; a low range
+# holds a gear for engine braking and waits for a safe speed), neutral and reverse go there, and
+# gear_1 to gear_6 pick a range directly. The brake and accelerator work like the stock game's.
+transmission = "hydraulic_automatic"
 
 # The joystick device to read for "joy:" bindings, 0 to 15 (the first is 0), or false.
 joystick = 0
 
-# true: like a manual car. The brake only brakes and the accelerator drives whichever way the
-# selected gear goes, so reversing means selecting reverse.
+# For a manual gearbox. true: like a manual car. The brake only brakes and the accelerator drives
+# whichever way the selected gear goes, so reversing means selecting reverse.
 # false: the game's own pedals (the brake key reverses the car when it is stopped).
+# An automatic always uses the game's own pedals.
 manual_pedals = true
 "##;
 
 impl Default for Bindings {
     fn default() -> Self {
         // The default file is always valid.
-        Self::parse(DEFAULT_CONFIG).0
+        Self::parse_onto(Self::empty(), DEFAULT_CONFIG).0
     }
 }
 
 impl Bindings {
-    /// Reads the configuration text. Anything it cannot understand is skipped and described in
-    /// the second result. A file that is not valid TOML gives the defaults.
-    pub fn parse(text: &str) -> (Self, Vec<String>) {
-        let mut bindings = Self {
+    fn empty() -> Self {
+        Self {
             entries: Action::ALL
                 .iter()
                 .map(|&action| (action, Vec::new()))
                 .collect(),
             joystick: Some(0),
             manual_pedals: true,
-        };
+            transmission: GearboxType::HYDRAULIC_AUTOMATIC,
+        }
+    }
+
+    /// Reads the configuration text. Whatever it does not mention keeps its default (so a file
+    /// from an older version still gets new actions). Anything it cannot understand is skipped
+    /// and described in the second result. A file that is not valid TOML gives the defaults.
+    pub fn parse(text: &str) -> (Self, Vec<String>) {
+        Self::parse_onto(Self::default(), text)
+    }
+
+    fn parse_onto(base: Self, text: &str) -> (Self, Vec<String>) {
+        let mut bindings = base;
         let mut warnings = Vec::new();
         let table = match text.parse::<toml::Table>() {
             Ok(table) => table,
             Err(error) => {
                 // A broken file must not leave the player without any controls.
-                let (defaults, _) = Self::parse(DEFAULT_CONFIG);
+                let defaults = Self::default();
                 return (
                     defaults,
                     vec![format!("not valid TOML, using the defaults: {error}")],
@@ -332,6 +403,10 @@ impl Bindings {
                     }
                     _ => warnings.push("joystick must be 0 to 15 or false".to_owned()),
                 },
+                "transmission" => match value.as_str().and_then(GearboxType::by_id) {
+                    Some(model) => self.transmission = model,
+                    None => warnings.push(format!("transmission must be {}", GearboxType::ids())),
+                },
                 "manual_pedals" => match value {
                     toml::Value::Boolean(on) => self.manual_pedals = *on,
                     _ => warnings.push("manual_pedals must be true or false".to_owned()),
@@ -360,13 +435,19 @@ impl Bindings {
                         }
                     };
                     let mut sources = Vec::new();
+                    let had_tokens = tokens.iter().any(|t| !t.trim().is_empty());
                     for token in tokens.into_iter().map(str::trim).filter(|t| !t.is_empty()) {
                         match parse_source(token) {
                             Ok(source) => sources.push(source),
                             Err(reason) => warnings.push(format!("{key}: {token}: {reason}")),
                         }
                     }
-                    if let Some(entry) = self.entries.iter_mut().find(|(a, _)| *a == action) {
+                    // A list with nothing usable in it keeps the default; an empty list is a
+                    // choice to have no binding.
+                    let unusable = sources.is_empty() && had_tokens;
+                    if !unusable
+                        && let Some(entry) = self.entries.iter_mut().find(|(a, _)| *a == action)
+                    {
                         entry.1 = sources;
                     }
                 }
@@ -522,6 +603,8 @@ pub struct Frame {
     pub shift: ShiftRequest,
     /// Flywheel was switched on or off this frame.
     pub toggle: bool,
+    /// The driver asked to switch between an automatic and a manual gearbox this frame.
+    pub switch_gearbox: bool,
     /// A controller is connected.
     pub pad_connected: bool,
     /// The controller's left bumper is held: the left trigger is the clutch, not the brake.
@@ -617,6 +700,7 @@ impl Mapper {
             match action {
                 Action::Starter => frame.starter = is,
                 Action::Toggle => frame.toggle = is && !was,
+                Action::SwitchGearbox => frame.switch_gearbox = is && !was,
                 _ => {
                     if is
                         && !was
@@ -720,7 +804,8 @@ mod tests {
             }]
         );
         assert_eq!(bindings.sources(Action::GearUp), [Source::Key(0x21)]);
-        assert!(bindings.sources(Action::GearDown).is_empty());
+        // A setting that could not be read keeps its default.
+        assert_eq!(bindings.sources(Action::GearDown), [Source::Key(0x22)]);
         assert_eq!(bindings.joystick, Some(0));
     }
 
@@ -733,6 +818,24 @@ mod tests {
         assert!(!bindings.manual_pedals);
         let (bindings, _) = Bindings::parse("[input]\njoystick = 3\n");
         assert_eq!(bindings.joystick, Some(3));
+    }
+
+    #[test]
+    fn the_transmission_setting_and_the_switch_key() {
+        let bindings = Bindings::default();
+        assert_eq!(bindings.transmission, GearboxType::HYDRAULIC_AUTOMATIC);
+        assert_eq!(bindings.sources(Action::SwitchGearbox), [Source::Key(0x76)]);
+        let (bindings, warnings) = Bindings::parse("[input]\ntransmission = \"Manual\"\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(bindings.transmission, GearboxType::MANUAL);
+        let (bindings, warnings) = Bindings::parse("[input]\ntransmission = \"cvt\"\n");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(bindings.transmission, GearboxType::HYDRAULIC_AUTOMATIC);
+        let mut mapper = Mapper::new(Bindings::default());
+        let mut snapshot = Snapshot::default();
+        key(&mut snapshot, "F7", true);
+        assert!(mapper.frame(&snapshot).switch_gearbox);
+        assert!(!mapper.frame(&snapshot).switch_gearbox);
     }
 
     #[test]
@@ -958,7 +1061,20 @@ mod tests {
     fn a_controller_cannot_be_bound_in_the_file() {
         let (bindings, warnings) = Bindings::parse("[input]\ngear_up = [\"pad:rb\"]\n");
         assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(bindings.sources(Action::GearUp).is_empty());
+        assert_eq!(bindings.sources(Action::GearUp), [Source::Key(0x21)]);
+    }
+
+    #[test]
+    fn what_a_file_leaves_out_keeps_its_default() {
+        // A file written before the gearbox switch existed.
+        let (bindings, warnings) = Bindings::parse("[input]\nstarter = [\"key:F5\"]\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(bindings.sources(Action::Starter), [Source::Key(0x74)]);
+        assert_eq!(bindings.sources(Action::SwitchGearbox), [Source::Key(0x76)]);
+        assert_eq!(bindings.sources(Action::Clutch), [Source::Key(0xA0)]);
+        // An empty list is a choice, not an omission.
+        let (bindings, _) = Bindings::parse("[input]\nclutch = []\n");
+        assert!(bindings.sources(Action::Clutch).is_empty());
     }
 
     #[test]

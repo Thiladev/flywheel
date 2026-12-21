@@ -42,8 +42,11 @@ mod differential;
 mod drivetrain;
 mod error;
 mod gearbox;
+mod models;
+mod pedals;
 mod power;
 mod units;
+mod vehicle;
 
 pub use coupling::{Clutch, Coupling, TorqueConverter};
 pub use curve::Curve;
@@ -54,5 +57,11 @@ pub use gearbox::{
     AutomaticGearbox, AutomaticSpec, Gear, GearRatios, Gearbox, GearboxInput, ManualGearbox,
     ManualKind, ShiftOutcome, ShiftRequest, SingleSpeedGearbox,
 };
+pub use models::{
+    Built, DriverInput, Fitting, GearboxModel, GearboxType, JOIN_MAX_SHARE, JOIN_STANDSTILL,
+    LeverControl, Wants,
+};
+pub use pedals::{ClutchInput, Pedals};
 pub use power::{ElectricMotor, Engine, EngineSpec, MotorSpec, PowerInput, PowerSource};
 pub use units::{RAD_S_PER_RPM, rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
+pub use vehicle::{Vehicle, VehicleClass, VehicleSpec};

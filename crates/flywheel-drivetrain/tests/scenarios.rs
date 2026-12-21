@@ -531,7 +531,7 @@ fn drive(drivetrain: &mut Drivetrain, car: &mut Car) {
         drivetrain,
         FRAME,
         Input {
-            shift: ShiftRequest::Gear(Gear::Forward(1)),
+            shift: ShiftRequest::Gear(Gear::Forward(u8::MAX)),
             ..Input::default()
         },
     );
