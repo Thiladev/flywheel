@@ -2,3 +2,5 @@
 *.asi
 *.pdb
 *.log
+
+.env

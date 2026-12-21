@@ -17,3 +17,12 @@ crates/
 ```
 
 Crates for a game are prefixed with its short name (`flywheel-sa-*`). Shared crates have no game prefix.
+
+## Development
+
+On Linux and macOS you need `clang` and `lld` (the xtask cross-compiles with `cargo-xwin`). On Windows you need the Visual Studio Build Tools.
+
+```
+cp .env.example .env   # set GTASA_DIR to the game directory
+cargo xtask debug:build   # debug build, then copy FlywheelSA.asi into it
+```

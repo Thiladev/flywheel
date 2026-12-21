@@ -85,12 +85,12 @@ Most differences between vehicles are just parameters of the same model (a sport
 
 Each phase ends with something you can check, either in tests or in game.
 
-### Phase 0: Toolchain and dev install
+### Phase 0: Toolchain and dev install (done)
 
-- Choose a Windows linker: `cargo-xwin` (MSVC, gives PDB debug files, requires accepting Microsoft's license) or `mingw-w64-gcc` (GNU). **Decision needed.**
+- Windows linker: `cargo-xwin` (MSVC, gives PDB debug files, requires accepting Microsoft's license). Chosen over `mingw-w64-gcc`.
 - Set up a clean dev install: SA 1.0 US Compact exe, Ultimate ASI Loader, SilentPatch, nothing else. Keep a separate install for playing.
 - Run it under Proton or Wine with the ASI loader's DLL override (for example `WINEDLLOVERRIDES="vorbisFile=n,b"`).
-- Add a `justfile` recipe: build `flywheel-sa`, copy it as `FlywheelSA.asi` into the dev install's `scripts/`, launch the game.
+- Add `cargo xtask debug:build`: build `flywheel-sa` and copy it as `FlywheelSA.asi` into the game directory given by `GTASA_DIR` in a gitignored `.env`.
 
 **Done when:** an empty `.asi` builds, is copied over and the game starts with it loaded.
 
@@ -203,7 +203,6 @@ Two options; try the first, fall back to the second if it sounds bad:
 
 ## Open decisions
 
-- Windows linker: `cargo-xwin` or `mingw-w64-gcc`.
 - License.
 - Default input bindings.
 - Scope of the first public release (suggested: cars only, player only, manual and automatic, no custom audio).
