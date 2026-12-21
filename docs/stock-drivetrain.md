@@ -57,14 +57,23 @@ Consequences for the sim:
 - **The handbrake** (the `0x428` bit 5 flag, confirmed): 19.4 m/s² deceleration against 6.5 without it, in the same straight-line conditions.
 - Steering matters: the deceleration with steering on is far more variable, which is why the first session's coast-down fits disagreed.
 
+### Where the coast deceleration comes from, and the per-wheel thrust (phase 4 research)
+
+Read from the gta-reversed source of `CAutomobile::ProcessControl`, `ProcessCarWheelPair` and `CVehicle::ProcessWheel`, and checked against the phase 2 log.
+
+- **The thrust is applied once per driven wheel on the ground.** The value this function returns goes to `ProcessCarWheelPair`, which gives it as `thrust` to each driven wheel in contact, and `ProcessWheel` pushes the car with `mass * thrust` for each. A car's real velocity change per frame is therefore the returned value times the number of driven wheels touching the ground: the Broadway (RWD) and Regina (FWD) measured about 1.8 to 1.9 times what the returned value alone gives in low gears. Bikes go through `ProcessBikeWheel` with one driven wheel and measured about 1.0. The caller also divides the thrust by `m_fVelocityFrequency` (1.0 everywhere).
+- **The coast deceleration is a per-wheel brake in `ProcessWheel`.** When a wheel is not driven, not braked, and `|m_GasPedal| < 0.01`, it brakes with `fWheelFriction / mass` (bikes: `fWheelFriction * 0.6 / (mass + 200)`; cars under 500 kg: a tenth). This is applied once per call, without the timestep, so **it scales with the frame rate**. A driven wheel that is being given thrust takes the "driving" path instead and is not braked.
+- **Consequence for Flywheel:** with any gas above 0.01 (or any thrust on the driven wheels) the coast brake is off. Flywheel writes a gas of 0.011 into the car while it is moving, so the only deceleration is the simulation's own engine braking and drag. A stopped car keeps the game's coast brake, which acts as a parking brake.
+- **Reverse and braking inputs:** `ProcessControlInputs` turns the keys into pedals. Going forward, the reverse key becomes the brake pedal (gas 0). Going backward, the forward key becomes the brake. The reverse key at a standstill, or while going backward, is a negative gas. Flywheel uses a negative gas as the throttle only in reverse gear.
+
 ## Implications
 
-- **Phase 4 cannot use "engine power against drag" for the top speed or the slowdown.** SA's top speed is the gear cap, and its coast-down comes from somewhere outside the transmission. When Flywheel produces engine braking itself, SA's constant off-throttle deceleration would add to it, so it has to be found (a candidate is `m_fBrakeDeceleration`, now logged) and replaced or compensated.
+- **The stock top speed is a gear cap and its coast-down is a wheel brake.** Flywheel replaces both: the top speed comes from engine power against drag, and the slowdown from engine braking, drag and rolling resistance (see the coast brake note above).
 - **Units to hand back:** return a velocity change per step in game units, as above. `m_fVelocityFrequency` is 1.0 for every vehicle logged, so it needs no special handling.
 - **Frame rate:** all of this was recorded at 60 fps (timestep 0.833). The `timestep` factor in the formula is why the force scales, but whether the *coast* deceleration (outside this function) scales with the frame rate is unmeasured: the planned 50 fps comparison didn't happen (the game stayed at 60). Worth one clean coast-down at another frame rate before relying on it.
 
 ## Open
 
-- Where the constant off-throttle deceleration comes from and whether it scales with the frame rate (candidates: `m_fBrakeDeceleration`, which the log now records, and a rolling-resistance term in the vehicle's physics).
+- The value of `fWheelFriction` (the coast brake's strength), and a coast-down at another frame rate to confirm that it scales with it. The source says it should.
 - Braking: no clean full-brake run was recorded, so the brake's strength has no number yet.
 - Analog pedals: the keyboard only gives -1, 0 and 1.

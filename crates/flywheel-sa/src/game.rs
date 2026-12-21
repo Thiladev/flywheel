@@ -82,6 +82,9 @@ pub struct Vehicle {
     _pad8: [u8; 0x4B8 - 0x4B5],
     /// `CVehicle::m_fGearChangeCount`.
     pub gear_change_count: f32,
+    _pad9: [u8; 0x590 - 0x4BC],
+    /// `CVehicle::m_nVehicleType` (`eVehicleType`): 0 automobile, 9 bike, 5 boat, ...
+    pub vehicle_type: u32,
 }
 
 impl Vehicle {
@@ -137,4 +140,5 @@ const _: () = {
     assert!(offset_of!(Vehicle, brake_pedal) == 0x4A0);
     assert!(offset_of!(Vehicle, current_gear) == 0x4B4);
     assert!(offset_of!(Vehicle, gear_change_count) == 0x4B8);
+    assert!(offset_of!(Vehicle, vehicle_type) == 0x590);
 };

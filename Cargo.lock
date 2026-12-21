@@ -580,6 +580,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "flywheel-audio"
+version = "0.1.0"
+
+[[package]]
 name = "flywheel-drivetrain"
 version = "0.1.0"
 
@@ -587,6 +591,7 @@ version = "0.1.0"
 name = "flywheel-sa"
 version = "0.1.0"
 dependencies = [
+ "flywheel-audio",
  "flywheel-drivetrain",
  "retour",
  "tracing",

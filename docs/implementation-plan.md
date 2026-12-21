@@ -162,7 +162,7 @@ Implemented, with no dependencies and `#![forbid(unsafe_code)]`. 33 unit tests, 
 
 **Done when:** the test suite passes and a simulated 0–100 km/h run looks believable.
 
-### Phase 4: Drive the player's car with the sim
+### Phase 4: Drive the player's car with the sim (done)
 
 - For the player's car, skip the original function. Feed the sim: wheel speed from `velocity` and wheel radius, throttle from the gas pedal, clutch and gear from Flywheel's own input state.
 - Convert wheel torque to SA's units: force = torque / wheel radius, acceleration = force / mass, then into the per-step value the caller expects (timestep, `m_fVelocityFrequency`).
@@ -170,6 +170,19 @@ Implemented, with no dependencies and `#![forbid(unsafe_code)]`. 33 unit tests, 
 - Every other car keeps going through the original function.
 - SA slows a car by a constant ~5 to 7 m/s² when the gas is released, and that doesn't come from this function (phase 2). Find where, so it doesn't stack on Flywheel's own engine braking, and take the top speed from the sim instead of the stock gear cap.
 - A hotkey switches between Flywheel and stock, for comparing.
+
+**Implementation notes**
+
+- `derive.rs` (portable, host-tested) turns a vehicle's stock handling into a drivetrain, and is the first version of what phase 6 replaces with real configuration. Gear ratios are chosen so that each gear tops out at its stock speed at the redline (6500 rpm petrol, 4500 diesel, 10500 bikes). The peak torque is calibrated so that first gear accelerates like stock (`1000 * engineAcceleration * (1 + boost) * driven wheels`). Drag is chosen so that the top gear settles at 97% of the stock top speed, held back by power and not by the rev limiter. The engine curve, friction, inertia and clutch capacity are fixed shapes scaled from the peak torque. Cars get an H-pattern box and bikes a sequential one. Electric and diesel engines are treated as petrol for now, and there is no automatic mode yet.
+- `session.rs` (portable, host-tested) is one vehicle's Flywheel state. Per call: gas and keys to the drivetrain input, wheel torque to a velocity change, divided by the driven wheels on the ground for cars (not for bikes), clamped to a sane limit. It also writes the gear byte (reverse 0, neutral 1, forward n), asks for the game's coast brake to be defeated, and produces the overlay and log lines. Pedals are smoothed because a keyboard has only two positions.
+- The hook (`hooks.rs`) builds a session when the player's car changes or Flywheel is switched on, joining a moving car in a suitable gear with the engine speed matching. Any panic or unusable stock data falls back to the original function for that car. Boats, aircraft, trains, trailers and the BMX are left alone.
+- **The coast brake** is a per-wheel brake in `ProcessWheel` that applies when `|gas| < 0.01` (see `stock-drivetrain.md`). Flywheel keeps the gas at 0.011 or more while the car is moving, so the only slowdown is the sim's. A stopped car keeps the brake as a parking brake.
+- **Throttle**: a positive gas drives forward gears, a negative gas (the reverse key) drives reverse gear, either drives neutral. The game's own brake and handbrake stay as they are.
+- **Keys (fixed until phase 5)**: Left Shift is the clutch, PageUp and PageDown shift up and down (through reverse, neutral, 1, 2, ...), End is neutral, F8 is the starter, F9 switches Flywheel and stock. They only react while the game is the foreground window.
+- **Stalling** does not clear the car's `bEngineOn` flag, because the game would stop calling the drive function and the starter could never act. The overlay says "STALLED" instead. The engine sound is unchanged (phase 7).
+- **Stall assist**: in game, rolling out in 2nd gear with the throttle released stalled the engine at about 5 km/h, because the car was being slowed by more than the idle governor can hold (the log's `game_decel` is the deceleration the game adds that the simulation did not ask for; about 3.6 m/s² there, which is two wheels' worth of the game's coast brake). Until that is understood, a moving vehicle with a gear in whose engine falls below 95% of idle gets its clutch pressed by the simulation, and held until the driver revs the engine above 130% of idle or presses the clutch. Dumping the clutch at a standstill still stalls. The log lines carry `gas`, `assist` and `game_decel` for the investigation.
+- Known limits: a parked car on a slope may creep, there is no automatic mode or per-vehicle configuration, and a clutch-less shift on a car is refused with a message on screen.
+- Reference results from the host tests (60 fps, a scripted driver): the Broadway reaches 100 km/h in about 5 s and tops out at about 153 km/h (stock 157), the Regina 6.8 s and 136 km/h (stock 140), the HPV1000 5.1 s and 160 km/h (stock 165). First gear launches a little softer than stock because the sim has to spin up the engine.
 
 **Done when:** a manual car can pull away, shift through the gears, reach a sensible top speed, and stall when you get it wrong.
 
@@ -207,6 +220,17 @@ Two options; try the first, fall back to the second if it sounds bad:
 
 1. Hook the vehicle audio code (`CAEVehicleAudioEntity`) so engine pitch and volume follow Flywheel's RPM and load.
 2. Mute the stock engine sound and generate our own (`cpal` or `kira`), driven directly by the sim.
+
+**Status (in-game test of the first version: the pitched idle loop follows the revs but does not sound like an engine).** Two versions so far:
+
+1. *Pitched stock loop* (`audio.rs`, kept as the fallback): the state machine in `ProcessPlayerVehicleEngine` is held on the idle loop (the accelerator it sees is zeroed), `GetFreqForPlayerEngineSound` returns a pitch from the simulated rpm and `GetVolForPlayerEngineSound` adds a level for revs and throttle. A stalled engine winds down to silence. It follows the revs but is one sample played faster, so it sounds like a tone and not an engine.
+2. *Synthesized engine* (option 2, `crates/flywheel-audio`, played by `sound.rs`): additive synthesis of a 4-stroke engine. Every partial is a multiple of the crankshaft frequency, so the pitch follows the revs; the amplitude of each partial comes from exhaust resonances at fixed frequencies (85, 170, 360, 750, 1500 Hz), so the body does not move with the revs; extra low orders and a slow speed wander give the unevenness of idle; noise grows with load; the rev limiter stutters it; it gets brighter and louder with load. The game thread passes the revs, load and limiter once a frame; a thread plays it through `waveOut` (mono, 44.1 kHz, about 100 ms of buffer) and fades it out when updates stop (pause, leaving the car). While it plays, the game's own engine note is muted. The cylinder count is a guess from the engine's torque (4, 6 or 8; bikes 4) until phase 6 has a field for it.
+
+To listen without the game: `cargo run -p flywheel-audio --example preview --release` writes 4, 6 and 8 cylinder WAV files (idle, a full-throttle sweep, the limiter, lift-off, cruising) to `target/engine-preview/`. Tune the constants in `crates/flywheel-audio/src/lib.rs` against those.
+
+**Feedback after the in-game test:** the synthesized engine sounds like an engine, but it should sound like the stock car of that model, and does not. It stays as the interim sound. What phase 7 still has to do is keep each vehicle's own character: drive the game's own engine recordings (the per-model idle and rev loops and the player acceleration loops) from the simulated revs, for example by crossfading and pitching the loops by rpm and load, with the synthesizer as the fallback for vehicles where that fails.
+
+Not done: exhaust crackle and pops, turbo and supercharger, gear whine, starter and stall sounds, stereo and distance, per-vehicle character (phase 6), and the game's sound volume sliders (the level is fixed).
 
 **Done when:** you can hear the revs rise and fall with each shift, and hear a stall.
 

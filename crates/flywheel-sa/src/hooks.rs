@@ -1,5 +1,8 @@
-//! The hooks: `CalculateDriveAcceleration` (observe the player's car) and `CHud::Draw`
-//! (per-frame work and the overlay). Both pass straight through to the original.
+//! The hooks: `CalculateDriveAcceleration` and `CHud::Draw` (per-frame work and the overlay).
+//!
+//! For the player's car, while Flywheel is switched on, the drive hook replaces the original
+//! function: the [`Session`] decides the thrust and the gear. Every other car, and the player's
+//! when Flywheel is off, goes through the original, which is also observed for the log.
 
 use std::{
     panic::{self, AssertUnwindSafe},
@@ -10,7 +13,11 @@ use retour::GenericDetour;
 
 use crate::{
     api,
+    derive::{Kind, UNITS_TO_MS},
     game::{Transmission, Vehicle},
+    keys::Keys,
+    session::{Controls, GAS_FLOOR, Response, Session, Sound},
+    sound,
     stock::{Sample, Tracker, VehicleInfo},
 };
 
@@ -42,9 +49,47 @@ type HudDrawFn = unsafe extern "C" fn();
 static DRIVE: OnceLock<GenericDetour<DriveFn>> = OnceLock::new();
 static HUD: OnceLock<GenericDetour<HudDrawFn>> = OnceLock::new();
 static TRACKER: Mutex<Tracker> = Mutex::new(Tracker::new());
+static FLYWHEEL: Mutex<Flywheel> = Mutex::new(Flywheel::new());
 
 fn tracker() -> MutexGuard<'static, Tracker> {
     TRACKER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn flywheel() -> MutexGuard<'static, Flywheel> {
+    FLYWHEEL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Flywheel's state: the switch, the keys, and the session of the player's car.
+struct Flywheel {
+    enabled: bool,
+    keys: Keys,
+    /// The driver's controls, with the gear request kept until the drive hook takes it.
+    controls: Controls,
+    session: Option<Active>,
+    /// A car the session could not be built for, so that the attempt is not repeated every frame.
+    failed: Option<(usize, i16)>,
+}
+
+struct Active {
+    car: usize,
+    model: i16,
+    session: Session,
+}
+
+impl Flywheel {
+    const fn new() -> Self {
+        Self {
+            enabled: true,
+            keys: Keys::new(),
+            controls: Controls {
+                clutch: false,
+                starter: false,
+                shift: flywheel_drivetrain::ShiftRequest::None,
+            },
+            session: None,
+            failed: None,
+        }
+    }
 }
 
 /// Install both hooks. Call once, from the game's address space.
@@ -93,20 +138,30 @@ unsafe extern "fastcall" fn drive_detour(
     // The original may change these, and the velocity is wanted as it came in.
     // SAFETY: the game passes valid references.
     let (gas_in, velocity_in) = unsafe { (*gas, *velocity) };
-    // SAFETY: same arguments the game gave us.
-    let returned = unsafe {
-        hook.call(
-            this,
-            edx,
-            gas,
-            gear,
-            gear_change_count,
-            velocity,
-            inertia1,
-            inertia2,
-            wheels_on_ground,
-            handling_cheat,
-        )
+
+    // Flywheel's own drivetrain for the player's car. A bug in it falls back to the original.
+    let ours = panic::catch_unwind(AssertUnwindSafe(|| {
+        drive_with_flywheel(this, gas_in, gear, velocity_in, wheels_on_ground)
+    }))
+    .unwrap_or(None);
+    let returned = if let Some(response) = ours {
+        response.returned
+    } else {
+        // SAFETY: same arguments the game gave us.
+        unsafe {
+            hook.call(
+                this,
+                edx,
+                gas,
+                gear,
+                gear_change_count,
+                velocity,
+                inertia1,
+                inertia2,
+                wheels_on_ground,
+                handling_cheat,
+            )
+        }
     };
 
     // A bug in the observing must never reach the game.
@@ -114,6 +169,113 @@ unsafe extern "fastcall" fn drive_detour(
         observe(this, gas_in, gear, gear_change_count, velocity_in, returned);
     }));
     returned
+}
+
+/// How `vehicle` should sound, if it is the player's car and Flywheel is driving it.
+pub fn engine_sound(vehicle: *mut Vehicle) -> Option<Sound> {
+    if vehicle.is_null() || vehicle != api::find_player_vehicle() {
+        return None;
+    }
+    let flywheel = flywheel();
+    let active = flywheel.session.as_ref()?;
+    if active.car != vehicle as usize {
+        return None;
+    }
+    // The synthesized engine replaces the game's engine note, which is then silent.
+    let mut note = active.session.sound()?;
+    if sound::is_playing() {
+        note.silent = true;
+    }
+    Some(note)
+}
+
+/// Runs the simulation for the player's car, if Flywheel is on and the call is for that car.
+/// Writes the gear back and switches the game's coast braking off. `None` means "let the
+/// original function do it".
+fn drive_with_flywheel(
+    this: *mut Transmission,
+    gas: f32,
+    gear: *mut u8,
+    velocity: f32,
+    wheels_on_ground: u8,
+) -> Option<Response> {
+    let player = api::find_player_vehicle();
+    if player.is_null() {
+        return None;
+    }
+    // SAFETY: `gear` is the `m_nCurrentGear` of the vehicle being processed.
+    let car = unsafe { Vehicle::from_current_gear(gear) };
+    if car != player {
+        return None;
+    }
+
+    let mut flywheel = flywheel();
+    if !flywheel.enabled {
+        return None;
+    }
+    // SAFETY: `car` is the live player vehicle.
+    let (model, vehicle_type) = unsafe { ((*car).model_index, (*car).vehicle_type) };
+    let kind = Kind::from_vehicle_type(vehicle_type)?;
+    let key = (car as usize, model);
+    if flywheel.failed == Some(key) {
+        return None;
+    }
+
+    if !flywheel
+        .session
+        .as_ref()
+        .is_some_and(|active| (active.car, active.model) == key)
+    {
+        // The player is in a new vehicle, or just switched Flywheel on: take over the car as it
+        // is, which may be moving.
+        // SAFETY: `car` is the live player vehicle and `this` its transmission.
+        let info = unsafe { vehicle_info(car, this) };
+        let speed = f64::from(velocity) * UNITS_TO_MS;
+        match Session::new(&info, kind, speed) {
+            Ok(session) => {
+                tracing::info!(
+                    "flywheel takes over vehicle {model} ({kind:?}) at {:.0} km/h, peak torque {:.0} Nm",
+                    speed * 3.6,
+                    session.peak_torque()
+                );
+                flywheel.session = Some(Active {
+                    car: key.0,
+                    model,
+                    session,
+                });
+            }
+            Err(reason) => {
+                tracing::warn!("flywheel cannot drive vehicle {model}: {reason}");
+                flywheel.failed = Some(key);
+                return None;
+            }
+        }
+    }
+
+    let controls = flywheel.controls;
+    flywheel.controls.shift = flywheel_drivetrain::ShiftRequest::None;
+    let active = flywheel.session.as_mut()?;
+    let response =
+        active
+            .session
+            .drive(api::time_step(), gas, velocity, wheels_on_ground, &controls);
+    for line in &response.log {
+        tracing::info!("{line}");
+    }
+    if let Some(voice) = active.session.voice() {
+        sound::update(&voice);
+    }
+
+    // SAFETY: `car` is the live player vehicle, `gear` its `m_nCurrentGear`.
+    unsafe {
+        *gear = response.gear_byte;
+        // Below 0.01 the game's wheels brake the car by a fixed amount (about 7 m/s2). The
+        // simulation has engine braking and drag of its own.
+        if response.defeat_coast_brake && (*car).gas_pedal.abs() < GAS_FLOOR {
+            (*car).gas_pedal = GAS_FLOOR;
+        }
+    }
+    Some(response)
 }
 
 fn observe(
@@ -213,12 +375,60 @@ fn draw_overlay() {
         (player as usize, unsafe { (*player).model_index })
     };
 
-    let (verdict, lines) = {
+    let mut lines = {
+        let mut flywheel = flywheel();
+        let keyboard = flywheel.keys.poll();
+        flywheel.controls.clutch = keyboard.clutch;
+        flywheel.controls.starter = keyboard.starter;
+        if keyboard.shift != flywheel_drivetrain::ShiftRequest::None {
+            flywheel.controls.shift = keyboard.shift;
+        }
+        if keyboard.toggle {
+            flywheel.enabled = !flywheel.enabled;
+            flywheel.session = None;
+            flywheel.failed = None;
+            tracing::info!("flywheel {}", if flywheel.enabled { "on" } else { "off" });
+        }
+        // On foot, or in another car than the session's: forget it.
+        if flywheel
+            .session
+            .as_ref()
+            .is_some_and(|active| (active.car, active.model) != (car, model))
+        {
+            flywheel.session = None;
+        }
+        if car == 0 {
+            flywheel.failed = None;
+        }
+
+        let driving = flywheel.session.as_ref().map(|active| {
+            let mut lines = active.session.overlay();
+            lines.push("Clutch L-Shift  Gear PgUp/PgDn/End  Start F8  Stock F9".to_owned());
+            lines
+        });
+        driving.unwrap_or_else(|| {
+            let mut lines = Vec::new();
+            if car != 0 {
+                lines.push(if flywheel.enabled {
+                    "Flywheel: not for this vehicle (F9 switches it off)".to_owned()
+                } else {
+                    "Flywheel off (F9 switches it on)".to_owned()
+                });
+            }
+            lines
+        })
+    };
+
+    let (verdict, tracker_lines) = {
         let mut tracker = tracker();
         (tracker.tick(frame, car, model), tracker.overlay(frame, car))
     };
     if let Some(verdict) = verdict {
         tracing::info!("{verdict}");
+    }
+    // The stock observation fills the rest of the overlay when Flywheel is not driving.
+    if lines.len() <= 1 {
+        lines.extend(tracker_lines);
     }
 
     // The game lays text out for 640x448 and stretches it to the real resolution.
