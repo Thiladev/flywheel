@@ -10,3 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 flywheel-drivetrain.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

@@ -4,10 +4,18 @@ Flywheel for GTA: San Andreas. Targets the PC **1.0 US** executable (Compact or 
 
 ## Building
 
-The game is 32-bit Windows, so the plugin is built for `i686-pc-windows-msvc`:
+The game is 32-bit Windows, so the plugin is built for `i686-pc-windows-msvc`. From the workspace root:
 
 ```bash
-cargo check -p flywheel-sa --target i686-pc-windows-msvc
+cargo xtask debug:build   # build, then copy FlywheelSA.asi into $GTASA_DIR
 ```
 
-Producing the actual `.asi` needs a linker for that target (for example `cargo-xwin` on Linux).
+## Layout
+
+- `version.rs`: identifies the exe (1.0 US Compact or Hoodlum). Portable and unit-tested.
+- `game.rs`: `#[repr(C)]` views of the game's structs, with offset assertions (32-bit only).
+- `plugin.rs`: `DllMain`, the `FlywheelSA.log` file and the panic hook (Windows only).
+
+## Checking it works
+
+Start the game. `FlywheelSA.log` appears next to the exe and contains `loaded, game version 1.0 US Compact` (or `Hoodlum`). On any other exe the plugin does nothing.

@@ -1,1 +1,14 @@
 //! FlywheelSA: the .asi plugin for GTA: San Andreas (PC 1.0 US).
+
+// Only the Windows plugin uses it, but the logic is tested on any host.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod version;
+
+// Game memory layouts only make sense for the 32-bit game, and only the parts that later
+// phases use are defined here.
+#[cfg(target_pointer_width = "32")]
+#[allow(dead_code)]
+mod game;
+
+#[cfg(windows)]
+mod plugin;

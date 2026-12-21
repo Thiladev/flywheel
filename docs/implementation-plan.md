@@ -94,12 +94,18 @@ Each phase ends with something you can check, either in tests or in game.
 
 **Done when:** an empty `.asi` builds, is copied over and the game starts with it loaded.
 
-### Phase 1: Plugin bootstrap
+### Phase 1: Plugin bootstrap (done)
 
 - `DllMain`: on attach, check the exe version (table above) and do nothing if it's not 1.0 US.
 - Log to `FlywheelSA.log` next to the exe with `tracing`. Panic hook that writes the message and backtrace to the log.
 - `#[repr(C)]` game structs for only the fields we need, with `const` size and offset assertions.
-- Hooking with `retour` (or a hand-written jump patch if `thiscall` support is lacking).
+- Hooking with `retour`, without its nightly `thiscall` support: a `thiscall` function takes `this` in ECX and the rest on the stack, so it is hooked as an `extern "fastcall"` function with a dummy second (EDX) argument. The first hook lands in phase 2, which is when `retour` is added as a dependency (it builds C code, so it needs the `cargo xtask` toolchain).
+
+Notes from the implementation:
+
+- The plugin links the CRT statically (`.cargo/config.toml`), so it doesn't depend on the Visual C++ runtime being installed in the game's Wine prefix.
+- On an unsupported exe the plugin does nothing at all, not even a log file, as specified.
+- The game structs only compile for 32-bit targets, where `cargo check -p flywheel-sa --target i686-pc-windows-msvc` runs the offset assertions.
 
 **Done when:** the log shows "loaded, game version 1.0 US Compact" and the game runs normally.
 
