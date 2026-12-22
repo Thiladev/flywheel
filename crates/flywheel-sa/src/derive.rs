@@ -7,7 +7,9 @@
 //!
 //! Pure logic, no game memory: tested on any host.
 
-use flywheel_drivetrain::{DriveLayout, GearboxType, Vehicle, VehicleClass, VehicleSpec};
+use flywheel_drivetrain::{
+    DriveLayout, GearboxType, Tuning, Vehicle, VehicleClass, VehicleSpec, resolve,
+};
 
 use crate::stock::VehicleInfo;
 
@@ -32,8 +34,7 @@ const FLAG_BOOST: u32 = 0x2;
 const BOOST: f64 = 4.0;
 const NO_FLAG_BOOST: f64 = 3.0;
 
-/// Builds the vehicle for `info`, already moving at `speed` m/s along its length (negative
-/// backwards): see [`Vehicle::build`].
+/// [`build_tuned`] with nothing tuned.
 ///
 /// # Errors
 /// When the stock data cannot be turned into a working drivetrain.
@@ -43,6 +44,14 @@ pub fn build(
     speed: f64,
     gearbox: GearboxType,
 ) -> Result<Vehicle, String> {
+    build_tuned(info, class, speed, gearbox, &Tuning::default())
+}
+
+/// The vehicle's spec: what the game's stock handling says about it.
+///
+/// # Errors
+/// When the stock data is unusable.
+pub fn spec_for(info: &VehicleInfo, class: VehicleClass) -> Result<VehicleSpec, String> {
     let gears = usize::from(info.gear_count);
     let mass = f64::from(info.mass);
     let accel = f64::from(info.engine_acceleration);
@@ -50,9 +59,7 @@ pub fn build(
     if !(1..=5).contains(&gears) {
         return Err(format!("{} forward gears", info.gear_count));
     }
-    if ![mass, accel, max_velocity, speed]
-        .iter()
-        .all(|v| v.is_finite())
+    if ![mass, accel, max_velocity].iter().all(|v| v.is_finite())
         || mass <= 0.0
         || accel <= 0.0
         || max_velocity <= 0.0
@@ -94,15 +101,34 @@ pub fn build(
         (VehicleClass::Car, b'4') => DriveLayout::All { front_share: 0.5 },
         _ => DriveLayout::Rear,
     };
-    let spec = VehicleSpec {
+    Ok(VehicleSpec {
         class,
         diesel: info.engine_type == b'D',
         mass,
         first_gear_acceleration: 1000.0 * accel * (1.0 + boost) * driven_wheels,
         gear_top_speeds: tops,
         layout,
-    };
-    Vehicle::build(&spec, speed, gearbox).map_err(|e| e.to_string())
+    })
+}
+
+/// Builds the vehicle for `info`, already moving at `speed` m/s along its length (negative
+/// backwards), with `tuning` on top of what the stock data gives: see [`Vehicle::build_params`].
+///
+/// # Errors
+/// When the stock data and the tuning cannot be turned into a working drivetrain.
+pub fn build_tuned(
+    info: &VehicleInfo,
+    class: VehicleClass,
+    speed: f64,
+    gearbox: GearboxType,
+    tuning: &Tuning,
+) -> Result<Vehicle, String> {
+    if !speed.is_finite() {
+        return Err(format!("speed {speed}"));
+    }
+    let spec = spec_for(info, class)?;
+    let params = resolve(&spec, tuning).map_err(|e| e.to_string())?;
+    Vehicle::build_params(&params, speed, gearbox).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

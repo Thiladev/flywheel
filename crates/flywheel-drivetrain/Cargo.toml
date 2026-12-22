@@ -5,4 +5,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Reading engines and vehicles from TOML files: the `catalog` module.
+config = ["dep:serde", "dep:toml"]
+
 [dependencies]
+serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"], optional = true }

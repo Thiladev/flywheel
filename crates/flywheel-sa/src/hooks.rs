@@ -21,6 +21,7 @@ use crate::{
     session::{Controls, GAS_FLOOR, Response, Session, Sound},
     sound,
     stock::{Sample, Tracker, VehicleInfo},
+    vehicles::Vehicles,
 };
 
 const CALCULATE_DRIVE_ACCELERATION: usize = 0x6D05E0;
@@ -63,6 +64,27 @@ fn flywheel() -> MutexGuard<'static, Flywheel> {
 
 /// The settings file, next to the game's exe.
 const CONFIG_FILE: &str = "FlywheelSA.toml";
+/// The folder next to the game's exe where the user's engines and vehicles go.
+const DATA_FOLDER: &str = "flywheel";
+
+/// The engines and vehicles, loaded the first time a vehicle is taken over.
+fn vehicles() -> &'static Vehicles {
+    static VEHICLES: std::sync::OnceLock<Vehicles> = std::sync::OnceLock::new();
+    VEHICLES.get_or_init(|| {
+        let dir = std::env::current_exe()
+            .ok()
+            .map(|exe| exe.with_file_name(DATA_FOLDER));
+        let vehicles = Vehicles::load(dir.as_deref());
+        for warning in &vehicles.warnings {
+            tracing::warn!("{DATA_FOLDER}: {warning}");
+        }
+        tracing::info!(
+            "{} vehicle models have an entry (built-in data, and the files in the {DATA_FOLDER} folder)",
+            vehicles.count()
+        );
+        vehicles
+    })
+}
 
 /// The devices and the bindings, set up the first time they are needed.
 struct Input {
@@ -309,12 +331,25 @@ fn drive_with_flywheel(
         let info = unsafe { vehicle_info(car, this) };
         let speed = f64::from(velocity) * UNITS_TO_MS;
         let gearbox = flywheel.gearbox();
-        match Session::new(&info, kind, speed, gearbox) {
+        let tuning = vehicles().tuning_for(model);
+        match Session::with_tuning(
+            &info,
+            kind,
+            speed,
+            gearbox,
+            &tuning.clone().unwrap_or_default(),
+        ) {
             Ok(session) => {
                 tracing::info!(
-                    "flywheel takes over vehicle {model} ({kind:?}, {gearbox:?}) at {:.0} km/h, peak torque {:.0} Nm",
+                    "flywheel takes over vehicle {model} ({kind:?}, {gearbox:?}) at {:.0} km/h, engine {}, peak torque {:.0} Nm{}",
                     speed * 3.6,
-                    session.peak_torque()
+                    session.engine_name(),
+                    session.peak_torque(),
+                    if tuning.is_some() {
+                        ""
+                    } else {
+                        " (no entry: derived from the stock handling)"
+                    },
                 );
                 flywheel.session = Some(Active {
                     car: key.0,

@@ -3,16 +3,21 @@
 //! drag) is worked out here, so a game only has to read its own vehicle data into a
 //! [`VehicleSpec`].
 //!
-//! The numbers are guesses with names, in one place, until a vehicle can be configured by hand.
+//! Building is two steps. [`resolve`] turns a spec and a [`Tuning`] (sparse overrides: an engine, a
+//! set of ratios, a wheel size) into [`VehicleParams`], every number the vehicle needs. Whatever
+//! the tuning leaves out is worked out from the spec, so every vehicle works with no tuning at
+//! all. [`Vehicle::build_params`] then assembles the parts from those numbers.
+//!
+//! The derived numbers are guesses with names, in one place.
 
 use crate::curve::Curve;
 use crate::differential::DriveLayout;
 use crate::drivetrain::Drivetrain;
 use crate::error::{ConfigError, ensure, positive};
-use crate::gearbox::{GearRatios, ManualKind};
+use crate::gearbox::{Gear, GearRatios, ManualKind};
 use crate::models::{Fitting, GearboxType, JOIN_MAX_SHARE};
 use crate::power::{Engine, EngineSpec};
-use crate::units::{reflected_vehicle_inertia, rpm_to_rad_s};
+use crate::units::{rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
 
 const GRAVITY: f64 = 9.81;
 
@@ -90,8 +95,281 @@ const CRANKING_SHARE: f64 = 0.034;
 const LIMITER_HYSTERESIS_SHARE: f64 = 0.023;
 const INERTIA_PER_TORQUE: f64 = 0.0005;
 const MIN_ENGINE_INERTIA: f64 = 0.02;
+/// How many speeds between the top speed and the redline the drag is checked at.
+const DRAG_SAMPLES: u32 = 64;
 /// The rolling resistance reaches its full value at this speed (m/s) and fades out below it.
 const ROLLING_FULL_SPEED: f64 = 0.5;
+
+/// How an engine's cylinders are arranged. The simulation does not care; an engine sound will.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EngineLayout {
+    #[default]
+    Inline,
+    V,
+    Flat,
+}
+
+/// An engine as the vehicle gets it: every number concrete.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EngineDef {
+    /// What it is called.
+    pub name: String,
+    pub cylinders: u32,
+    pub layout: EngineLayout,
+    pub redline_rpm: f64,
+    pub idle_rpm: f64,
+    /// Kilograms times square metres.
+    pub inertia: f64,
+    /// Full-throttle torque, N·m, against engine speed, rpm.
+    pub torque_curve: Vec<(f64, f64)>,
+}
+
+impl EngineDef {
+    /// The most torque the engine makes, N·m.
+    #[must_use]
+    pub fn peak_torque(&self) -> f64 {
+        self.torque_curve
+            .iter()
+            .map(|&(_, t)| t)
+            .fold(0.0, f64::max)
+    }
+}
+
+/// Overrides for the engine. A curve that is given is used as it is (the vehicle then pulls away
+/// as hard as that engine does, not as hard as the stock game); without one, the derived curve
+/// shape is scaled to the stock first-gear pull.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EngineTuning {
+    pub name: Option<String>,
+    pub cylinders: Option<u32>,
+    pub layout: Option<EngineLayout>,
+    pub redline_rpm: Option<f64>,
+    pub idle_rpm: Option<f64>,
+    pub inertia: Option<f64>,
+    pub torque_curve: Option<Vec<(f64, f64)>>,
+}
+
+impl EngineTuning {
+    /// This tuning with `over` on top: what `over` sets wins.
+    #[must_use]
+    pub fn over(mut self, over: &Self) -> Self {
+        fn pick<T: Clone>(base: &mut Option<T>, over: &Option<T>) {
+            if over.is_some() {
+                base.clone_from(over);
+            }
+        }
+        pick(&mut self.name, &over.name);
+        pick(&mut self.cylinders, &over.cylinders);
+        pick(&mut self.layout, &over.layout);
+        pick(&mut self.redline_rpm, &over.redline_rpm);
+        pick(&mut self.idle_rpm, &over.idle_rpm);
+        pick(&mut self.inertia, &over.inertia);
+        pick(&mut self.torque_curve, &over.torque_curve);
+        self
+    }
+}
+
+/// Overrides for the gearbox's ratios. Without `forward`, the ratios are chosen so that each gear
+/// tops out at its stock speed at the redline.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GearboxTuning {
+    /// The ratio of each forward gear in the box, not counting the final drive.
+    pub forward: Option<Vec<f64>>,
+    pub reverse: Option<f64>,
+    pub final_drive: Option<f64>,
+}
+
+impl GearboxTuning {
+    /// This tuning with `over` on top: what `over` sets wins.
+    #[must_use]
+    pub fn over(mut self, over: &Self) -> Self {
+        if over.forward.is_some() {
+            self.forward.clone_from(&over.forward);
+        }
+        self.reverse = over.reverse.or(self.reverse);
+        self.final_drive = over.final_drive.or(self.final_drive);
+        self
+    }
+}
+
+/// Everything a vehicle's author can change. Each part is sparse: what it leaves out is derived.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tuning {
+    pub engine: EngineTuning,
+    pub gearbox: GearboxTuning,
+    /// Metres.
+    pub wheel_radius: Option<f64>,
+}
+
+impl Tuning {
+    /// This tuning with `over` on top: what `over` sets wins.
+    #[must_use]
+    pub fn over(self, over: &Self) -> Self {
+        Self {
+            engine: self.engine.over(&over.engine),
+            gearbox: self.gearbox.over(&over.gearbox),
+            wheel_radius: over.wheel_radius.or(self.wheel_radius),
+        }
+    }
+}
+
+/// Every number a vehicle is built from.
+#[derive(Clone, Debug)]
+pub struct VehicleParams {
+    pub class: VehicleClass,
+    pub mass: f64,
+    pub layout: DriveLayout,
+    pub wheel_radius: f64,
+    pub engine: EngineDef,
+    pub ratios: GearRatios,
+    /// Air drag: the force is `drag * v * |v|`.
+    pub drag: f64,
+    /// Rolling resistance at speed, N.
+    pub rolling: f64,
+}
+
+/// Works out every number for `spec`, with `tuning` on top of what is derived from it.
+///
+/// # Errors
+/// When the numbers cannot make a working vehicle.
+pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, ConfigError> {
+    let tops = &spec.gear_top_speeds;
+    ensure(
+        positive(spec.mass) && positive(spec.first_gear_acceleration),
+        "mass and first gear acceleration must be finite and positive",
+    )?;
+    ensure(!tops.is_empty(), "a vehicle needs a forward gear")?;
+    ensure(
+        positive(tops[0]) && tops.windows(2).all(|pair| pair[0] < pair[1]),
+        "the gears must top out at rising speeds",
+    )?;
+    ensure(
+        tops.iter().all(|top| top.is_finite()),
+        "gear speeds must be finite",
+    )?;
+    let gears = tops.len();
+    let mass = spec.mass;
+    let engine_tuning = &tuning.engine;
+
+    let (class_radius, class_redline, class_final_drive, rolling_coefficient) = match spec.class {
+        VehicleClass::Bike => (
+            BIKE_WHEEL_RADIUS,
+            BIKE_REDLINE_RPM,
+            BIKE_FINAL_DRIVE,
+            BIKE_ROLLING_RESISTANCE,
+        ),
+        VehicleClass::Car => (
+            CAR_WHEEL_RADIUS,
+            if spec.diesel {
+                DIESEL_REDLINE_RPM
+            } else {
+                PETROL_REDLINE_RPM
+            },
+            CAR_FINAL_DRIVE,
+            CAR_ROLLING_RESISTANCE,
+        ),
+    };
+    let radius = tuning.wheel_radius.unwrap_or(class_radius);
+    let redline_rpm = engine_tuning.redline_rpm.unwrap_or(class_redline);
+    ensure(
+        positive(radius) && positive(redline_rpm),
+        "the wheel radius and the redline must be positive",
+    )?;
+    let redline = rpm_to_rad_s(redline_rpm);
+    let final_drive = tuning.gearbox.final_drive.unwrap_or(class_final_drive);
+    ensure(positive(final_drive), "the final drive must be positive")?;
+
+    // Overall ratios (engine turns / wheel turns). Chosen so that each gear reaches its stock top
+    // speed at the redline, unless the ratios are given.
+    let forward: Vec<f64> = match &tuning.gearbox.forward {
+        Some(forward) => forward.clone(),
+        None => tops
+            .iter()
+            .map(|top| redline * radius / top / final_drive)
+            .collect(),
+    };
+    ensure(!forward.is_empty(), "a gearbox needs a forward gear")?;
+    let first_total = forward[0] * final_drive;
+    let reverse = tuning
+        .gearbox
+        .reverse
+        .unwrap_or(REVERSE_VS_FIRST * forward[0]);
+    let ratios = GearRatios::new(forward, reverse, final_drive, DRIVETRAIN_EFFICIENCY)?;
+
+    // The engine's torque: as given, or the derived shape scaled to the stock first-gear pull.
+    let torque_curve = match &engine_tuning.torque_curve {
+        Some(points) => points.clone(),
+        None => {
+            let peak = mass * spec.first_gear_acceleration * radius
+                / (first_total * DRIVETRAIN_EFFICIENCY)
+                / FIRST_GEAR_TORQUE_SHARE;
+            TORQUE_SHAPE
+                .iter()
+                .map(|&(rpm, torque)| (rpm * redline_rpm, torque * peak))
+                .collect()
+        }
+    };
+    let curve = Curve::new(torque_curve.clone())?;
+    let peak = torque_curve.iter().map(|&(_, t)| t).fold(0.0, f64::max);
+    ensure(positive(peak), "the engine must make some torque")?;
+    let engine = EngineDef {
+        name: engine_tuning
+            .name
+            .clone()
+            .unwrap_or_else(|| "Stock".to_owned()),
+        cylinders: engine_tuning
+            .cylinders
+            .unwrap_or_else(|| cylinders_for(spec.class, peak)),
+        layout: engine_tuning.layout.unwrap_or_default(),
+        redline_rpm,
+        idle_rpm: engine_tuning.idle_rpm.unwrap_or(IDLE_SHARE * redline_rpm),
+        inertia: engine_tuning
+            .inertia
+            .unwrap_or_else(|| (INERTIA_PER_TORQUE * peak).max(MIN_ENGINE_INERTIA)),
+        torque_curve,
+    };
+
+    // Drag chosen so that full throttle settles just under the stock top speed: in no gear does
+    // the engine's force, from that speed up to the redline, beat the resistance. With gearing
+    // like the stock one only the top gear gets that far; gearing in which the engine's pull is
+    // still rising at the top speed, or a lower gear that reaches it, needs more drag than the
+    // stock speed alone would give.
+    let top = tops[gears - 1] * TOP_SPEED_SHARE;
+    let rolling = rolling_coefficient * mass * GRAVITY;
+    let mut drag = 0.0_f64;
+    for gear in 1..=ratios.forward_gears() {
+        let total = ratios.total(Gear::Forward(gear));
+        let redline_speed = redline / total * radius;
+        if redline_speed <= top {
+            continue;
+        }
+        for i in 0..=DRAG_SAMPLES {
+            let speed = top + (redline_speed - top) * f64::from(i) / f64::from(DRAG_SAMPLES);
+            let rpm = rad_s_to_rpm(speed / radius * total).min(redline_rpm);
+            let force = curve.eval(rpm) * total * DRIVETRAIN_EFFICIENCY / radius;
+            drag = drag.max((force - rolling) / (speed * speed));
+        }
+    }
+    // A redline at or below the top speed in every gear (the usual case, with the stock gearing
+    // the top gear reaches exactly the top speed): the old rule, at the top speed.
+    if drag == 0.0 {
+        let total = ratios.total(Gear::Forward(ratios.forward_gears()));
+        let rpm = rad_s_to_rpm(top / radius * total).min(redline_rpm);
+        let force = curve.eval(rpm) * total * DRIVETRAIN_EFFICIENCY / radius;
+        drag = ((force - rolling) / (top * top)).max(0.0);
+    }
+
+    Ok(VehicleParams {
+        class: spec.class,
+        mass,
+        layout: spec.layout,
+        wheel_radius: radius,
+        engine,
+        ratios,
+        drag,
+        rolling,
+    })
+}
 
 /// A vehicle's drivetrain and the numbers around it.
 pub struct Vehicle {
@@ -101,13 +379,15 @@ pub struct Vehicle {
     pub wheel_radius: f64,
     pub redline_rpm: f64,
     pub idle_rpm: f64,
-    /// For an engine sound: a guess from the engine's size.
+    /// For an engine sound.
     pub cylinders: u32,
     pub forward_gears: u8,
     pub gearbox: GearboxType,
     /// How a manual gearbox is worked on this vehicle.
     pub manual: ManualKind,
     pub peak_torque: f64,
+    /// The engine's name.
+    pub engine_name: String,
     /// Air drag: the force is `drag * v * |v|`.
     drag: f64,
     /// Rolling resistance at speed, N.
@@ -115,10 +395,7 @@ pub struct Vehicle {
 }
 
 impl Vehicle {
-    /// Builds the vehicle, already moving at `speed` m/s along its length (negative backwards).
-    /// A manual is in neutral at idle if it is nearly stopped, otherwise in the gear that suits
-    /// the speed with the engine turning to match. An automatic is in drive, or in reverse if the
-    /// vehicle is rolling backwards.
+    /// Builds the vehicle for `spec` with nothing tuned: see [`Vehicle::build_params`].
     ///
     /// # Errors
     /// When the numbers cannot make a working drivetrain.
@@ -127,76 +404,34 @@ impl Vehicle {
         speed: f64,
         gearbox: GearboxType,
     ) -> Result<Self, ConfigError> {
-        let tops = &spec.gear_top_speeds;
-        ensure(
-            positive(spec.mass) && positive(spec.first_gear_acceleration) && speed.is_finite(),
-            "mass, first gear acceleration and speed must be finite and positive",
-        )?;
-        ensure(!tops.is_empty(), "a vehicle needs a forward gear")?;
-        ensure(
-            positive(tops[0]) && tops.windows(2).all(|pair| pair[0] < pair[1]),
-            "the gears must top out at rising speeds",
-        )?;
-        ensure(
-            tops.iter().all(|top| top.is_finite()),
-            "gear speeds must be finite",
-        )?;
-        let gears = tops.len();
-        let mass = spec.mass;
+        Self::build_params(&resolve(spec, &Tuning::default())?, speed, gearbox)
+    }
 
-        let (radius, redline_rpm, final_drive, rolling_coefficient) = match spec.class {
-            VehicleClass::Bike => (
-                BIKE_WHEEL_RADIUS,
-                BIKE_REDLINE_RPM,
-                BIKE_FINAL_DRIVE,
-                BIKE_ROLLING_RESISTANCE,
-            ),
-            VehicleClass::Car => (
-                CAR_WHEEL_RADIUS,
-                if spec.diesel {
-                    DIESEL_REDLINE_RPM
-                } else {
-                    PETROL_REDLINE_RPM
-                },
-                CAR_FINAL_DRIVE,
-                CAR_ROLLING_RESISTANCE,
-            ),
-        };
-        let redline = rpm_to_rad_s(redline_rpm);
-
-        // Overall ratios (engine turns / wheel turns) so that each gear reaches its top speed at
-        // the redline.
-        let totals: Vec<f64> = tops.iter().map(|top| redline * radius / top).collect();
-        let forward: Vec<f64> = totals.iter().map(|total| total / final_drive).collect();
-        let reverse = REVERSE_VS_FIRST * totals[0] / final_drive;
-        let ratios = GearRatios::new(forward, reverse, final_drive, DRIVETRAIN_EFFICIENCY)?;
-
-        // The torque that gives the first-gear acceleration.
-        let peak = mass * spec.first_gear_acceleration * radius
-            / (totals[0] * DRIVETRAIN_EFFICIENCY)
-            / FIRST_GEAR_TORQUE_SHARE;
-        let curve = Curve::new(
-            TORQUE_SHAPE
-                .iter()
-                .map(|&(rpm, torque)| (rpm * redline_rpm, torque * peak))
-                .collect::<Vec<_>>(),
-        )?;
-
-        // Drag chosen so that full throttle in top gear settles just under the top speed.
-        let top = tops[gears - 1] * TOP_SPEED_SHARE;
-        let top_force =
-            curve.eval(TOP_SPEED_SHARE * redline_rpm) * totals[gears - 1] * DRIVETRAIN_EFFICIENCY
-                / radius;
-        let rolling = rolling_coefficient * mass * GRAVITY;
-        let drag = ((top_force - rolling) / (top * top)).max(0.0);
-
+    /// Builds the vehicle from its numbers, already moving at `speed` m/s along its length
+    /// (negative backwards). A manual is in neutral at idle if it is nearly stopped, otherwise in
+    /// the gear that suits the speed with the engine turning to match. An automatic is in drive,
+    /// or in reverse if the vehicle is rolling backwards.
+    ///
+    /// # Errors
+    /// When the numbers cannot make a working drivetrain.
+    pub fn build_params(
+        params: &VehicleParams,
+        speed: f64,
+        gearbox: GearboxType,
+    ) -> Result<Self, ConfigError> {
+        ensure(speed.is_finite(), "the speed must be finite")?;
+        let engine_def = &params.engine;
+        let redline_rpm = engine_def.redline_rpm;
+        let radius = params.wheel_radius;
+        let peak = engine_def.peak_torque();
+        let curve = Curve::new(engine_def.torque_curve.clone())?;
         let engine = Engine::new(EngineSpec {
             torque_curve: curve.clone(),
-            inertia: (INERTIA_PER_TORQUE * peak).max(MIN_ENGINE_INERTIA),
+            inertia: engine_def.inertia,
             friction_base: FRICTION_BASE_SHARE * peak,
             friction_per_krpm: (FRICTION_AT_REDLINE_SHARE - FRICTION_BASE_SHARE) * peak
                 / (redline_rpm / 1000.0),
-            idle_rpm: IDLE_SHARE * redline_rpm,
+            idle_rpm: engine_def.idle_rpm,
             idle_gain: 2.0,
             idle_max_throttle: 0.45,
             limiter_rpm: redline_rpm,
@@ -209,9 +444,9 @@ impl Vehicle {
 
         // The model builds the coupling and gearbox, and joins the vehicle in the gear that
         // suits its speed.
-        let manual = spec.class.manual_kind();
+        let manual = params.class.manual_kind();
         let built = gearbox.build(&Fitting {
-            ratios: &ratios,
+            ratios: &params.ratios,
             speed,
             wheel_radius: radius,
             redline_rpm,
@@ -224,31 +459,34 @@ impl Vehicle {
             engine,
             built.coupling,
             built.gearbox,
-            spec.layout,
-            reflected_vehicle_inertia(mass, radius),
+            params.layout,
+            reflected_vehicle_inertia(params.mass, radius),
         )?;
         drivetrain.ignite();
-        let total = ratios.total(gear);
+        let total = params.ratios.total(gear);
         if total != 0.0 {
-            let engine_speed =
-                (speed / radius * total).clamp(IDLE_SHARE * redline, JOIN_MAX_SHARE * redline);
+            let engine_speed = (speed / radius * total).clamp(
+                engine_def.idle_rpm * crate::units::RAD_S_PER_RPM,
+                JOIN_MAX_SHARE * rpm_to_rad_s(redline_rpm),
+            );
             drivetrain.set_engine_speed(engine_speed);
         }
 
         Ok(Self {
             drivetrain,
-            class: spec.class,
-            mass,
+            class: params.class,
+            mass: params.mass,
             wheel_radius: radius,
             redline_rpm,
-            idle_rpm: IDLE_SHARE * redline_rpm,
-            cylinders: cylinders_for(spec.class, peak),
-            forward_gears: ratios.forward_gears(),
+            idle_rpm: engine_def.idle_rpm,
+            cylinders: engine_def.cylinders,
+            forward_gears: params.ratios.forward_gears(),
             gearbox,
             manual,
             peak_torque: peak,
-            drag,
-            rolling,
+            engine_name: engine_def.name.clone(),
+            drag: params.drag,
+            rolling: params.rolling,
         })
     }
 
@@ -261,8 +499,8 @@ impl Vehicle {
     }
 }
 
-/// How many cylinders an engine sound has: a guess from the torque. Bikes get four, and small
-/// engines four, mid-sized six, big ones eight.
+/// How many cylinders an engine sound has when none is given: a guess from the torque. Bikes get
+/// four, and small engines four, mid-sized six, big ones eight.
 fn cylinders_for(class: VehicleClass, peak_torque: f64) -> u32 {
     match class {
         VehicleClass::Bike => 4,
@@ -366,5 +604,154 @@ mod tests {
             ..spec()
         }));
         assert!(Vehicle::build(&spec(), f64::NAN, GearboxType::MANUAL).is_err());
+    }
+
+    // ---- tuning ----
+
+    fn big_v8() -> EngineTuning {
+        EngineTuning {
+            name: Some("Test V8".to_owned()),
+            cylinders: Some(8),
+            layout: Some(EngineLayout::V),
+            redline_rpm: Some(5200.0),
+            idle_rpm: Some(750.0),
+            inertia: Some(0.28),
+            torque_curve: Some(vec![
+                (1000.0, 420.0),
+                (2000.0, 560.0),
+                (3200.0, 640.0),
+                (4400.0, 590.0),
+                (5200.0, 470.0),
+            ]),
+        }
+    }
+
+    fn tuned(engine: EngineTuning) -> Tuning {
+        Tuning {
+            engine,
+            ..Tuning::default()
+        }
+    }
+
+    #[test]
+    fn an_engine_that_is_given_is_used_as_it_is_and_not_scaled_to_the_stock_pull() {
+        let params = resolve(&spec(), &tuned(big_v8())).unwrap();
+        assert_eq!(params.engine.name, "Test V8");
+        assert_eq!(params.engine.peak_torque(), 640.0);
+        assert_eq!(params.engine.cylinders, 8);
+        assert_eq!(params.engine.layout, EngineLayout::V);
+        assert_eq!(params.engine.idle_rpm, 750.0);
+        let vehicle = Vehicle::build_params(&params, 0.0, GearboxType::MANUAL).unwrap();
+        assert_eq!(vehicle.peak_torque, 640.0);
+        assert_eq!(vehicle.redline_rpm, 5200.0);
+        assert_eq!(vehicle.cylinders, 8);
+        assert_eq!(vehicle.engine_name, "Test V8");
+    }
+
+    #[test]
+    fn without_a_curve_the_derived_one_is_scaled_to_the_stock_pull() {
+        let derived = resolve(&spec(), &Tuning::default()).unwrap();
+        let engine = EngineTuning {
+            redline_rpm: Some(7000.0),
+            ..EngineTuning::default()
+        };
+        let revvier = resolve(&spec(), &tuned(engine)).unwrap();
+        // A different redline gives different ratios, and the torque is chosen for the first
+        // gear's pull, so it follows.
+        assert_ne!(derived.engine.redline_rpm, revvier.engine.redline_rpm);
+        let first = |p: &VehicleParams| p.ratios.total(Gear::Forward(1));
+        let pull = |p: &VehicleParams| p.engine.peak_torque() * first(p);
+        assert!((pull(&derived) / pull(&revvier) - 1.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn ratios_that_are_given_are_used_and_the_top_speed_still_comes_from_the_stock_one() {
+        let tuning = Tuning {
+            engine: big_v8(),
+            gearbox: GearboxTuning {
+                forward: Some(vec![2.5, 1.6, 1.0]),
+                reverse: Some(2.2),
+                final_drive: Some(3.42),
+            },
+            wheel_radius: Some(0.34),
+        };
+        let params = resolve(&spec(), &tuning).unwrap();
+        assert_eq!(params.ratios.forward_gears(), 3);
+        assert_eq!(params.wheel_radius, 0.34);
+        assert!((params.ratios.total(Gear::Forward(1)) - 2.5 * 3.42).abs() < 1e-9);
+        let vehicle = Vehicle::build_params(&params, 0.0, GearboxType::MANUAL).unwrap();
+        assert_eq!(vehicle.forward_gears, 3);
+        // Drag still settles the top gear near the stock top speed: at that speed the
+        // resistance balances the engine's force there.
+        let top = spec().gear_top_speeds[3] * TOP_SPEED_SHARE;
+        assert!(vehicle.resistance(top) > 0.0);
+    }
+
+    #[test]
+    fn tuning_layers_with_the_later_one_winning_field_by_field() {
+        let archetype = Tuning {
+            engine: EngineTuning {
+                cylinders: Some(6),
+                redline_rpm: Some(6000.0),
+                ..EngineTuning::default()
+            },
+            gearbox: GearboxTuning {
+                final_drive: Some(3.0),
+                ..GearboxTuning::default()
+            },
+            wheel_radius: Some(0.3),
+        };
+        let vehicle = Tuning {
+            engine: EngineTuning {
+                redline_rpm: Some(7000.0),
+                ..EngineTuning::default()
+            },
+            gearbox: GearboxTuning {
+                reverse: Some(2.0),
+                ..GearboxTuning::default()
+            },
+            ..Tuning::default()
+        };
+        let merged = archetype.over(&vehicle);
+        assert_eq!(merged.engine.cylinders, Some(6));
+        assert_eq!(merged.engine.redline_rpm, Some(7000.0));
+        assert_eq!(merged.gearbox.final_drive, Some(3.0));
+        assert_eq!(merged.gearbox.reverse, Some(2.0));
+        assert_eq!(merged.wheel_radius, Some(0.3));
+    }
+
+    #[test]
+    fn a_bad_tuning_is_refused() {
+        let bad = |tuning: Tuning| resolve(&spec(), &tuning).is_err();
+        assert!(bad(Tuning {
+            wheel_radius: Some(0.0),
+            ..Tuning::default()
+        }));
+        assert!(bad(tuned(EngineTuning {
+            redline_rpm: Some(-1.0),
+            ..EngineTuning::default()
+        })));
+        assert!(bad(tuned(EngineTuning {
+            torque_curve: Some(vec![(3000.0, 100.0), (2000.0, 120.0)]),
+            ..EngineTuning::default()
+        })));
+        assert!(bad(tuned(EngineTuning {
+            torque_curve: Some(vec![(1000.0, 0.0), (2000.0, 0.0)]),
+            ..EngineTuning::default()
+        })));
+        assert!(bad(Tuning {
+            gearbox: GearboxTuning {
+                forward: Some(Vec::new()),
+                ..GearboxTuning::default()
+            },
+            ..Tuning::default()
+        }));
+        assert!(bad(Tuning {
+            gearbox: GearboxTuning {
+                final_drive: Some(f64::NAN),
+                ..GearboxTuning::default()
+            },
+            ..Tuning::default()
+        }));
     }
 }

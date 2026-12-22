@@ -6,10 +6,10 @@
 
 use flywheel_drivetrain::{
     ClutchInput, DriverInput, Gear, GearboxType, Input, Output, Pedals, ShiftOutcome, ShiftRequest,
-    Vehicle, VehicleClass, Wants,
+    Tuning, Vehicle, VehicleClass, Wants,
 };
 
-use crate::derive::{UNITS_TO_MS, build};
+use crate::derive::{UNITS_TO_MS, build_tuned};
 use crate::stock::VehicleInfo;
 
 /// The most velocity change one call may return, per driven wheel (game units per frame). It is
@@ -93,6 +93,9 @@ pub struct Response {
 /// Flywheel's state for one vehicle.
 pub struct Session {
     setup: Vehicle,
+    /// The gears the game's own tables have: the gear byte written back never goes past it, even
+    /// if the vehicle's tuning has more.
+    game_gears: u8,
     pedals: Pedals,
     last: Option<Output>,
     speed: f64,
@@ -110,18 +113,35 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts driving a vehicle that is moving at `speed` m/s along its length.
+    /// Starts driving a vehicle that is moving at `speed` m/s along its length, with nothing
+    /// tuned.
     ///
     /// # Errors
     /// When the vehicle's stock data cannot be turned into a drivetrain.
+    #[cfg(test)]
     pub fn new(
         info: &VehicleInfo,
         class: VehicleClass,
         speed: f64,
         gearbox: GearboxType,
     ) -> Result<Self, String> {
+        Self::with_tuning(info, class, speed, gearbox, &Tuning::default())
+    }
+
+    /// Starts driving a vehicle with the engine, ratios and wheels of `tuning` where it has them.
+    ///
+    /// # Errors
+    /// When the vehicle's stock data and the tuning cannot be turned into a drivetrain.
+    pub fn with_tuning(
+        info: &VehicleInfo,
+        class: VehicleClass,
+        speed: f64,
+        gearbox: GearboxType,
+        tuning: &Tuning,
+    ) -> Result<Self, String> {
         Ok(Self {
-            setup: build(info, class, speed, gearbox)?,
+            setup: build_tuned(info, class, speed, gearbox, tuning)?,
+            game_gears: info.gear_count,
             pedals: Pedals::default(),
             last: None,
             speed,
@@ -167,7 +187,12 @@ impl Session {
         self.setup.gearbox
     }
 
-    /// The engine's peak torque, N·m, as worked out from the stock handling.
+    /// The engine's name: "Stock" when it is derived from the stock handling.
+    pub fn engine_name(&self) -> &str {
+        &self.setup.engine_name
+    }
+
+    /// The engine's peak torque, N·m.
     pub fn peak_torque(&self) -> f64 {
         self.setup.peak_torque
     }
@@ -290,7 +315,7 @@ impl Session {
         let gear_byte = match output.target_gear {
             Gear::Reverse => 0,
             Gear::Neutral => 1,
-            Gear::Forward(n) => n.min(self.setup.forward_gears),
+            Gear::Forward(n) => n.min(self.game_gears),
         };
         let log = self.log_lines(&output, gear_byte);
         Response {

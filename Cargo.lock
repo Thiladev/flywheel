@@ -586,6 +586,10 @@ version = "0.1.0"
 [[package]]
 name = "flywheel-drivetrain"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "flywheel-sa"
@@ -2126,6 +2130,8 @@ version = "0.1.0"
 dependencies = [
  "cargo-xwin",
  "dotenvy",
+ "flywheel-drivetrain",
+ "flywheel-sa",
 ]
 
 [[package]]

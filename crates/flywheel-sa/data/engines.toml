@@ -1,0 +1,62 @@
+# Engines, shared by any number of vehicles. Names are fictional. Torque is full-throttle, net,
+# in N·m against rpm; the numbers are indicative of an engine of that size and period.
+
+[[engine]]
+id = "bowtie-jet-396"
+name = "Bow-Tie Jet 396 V8"
+cylinders = 8
+layout = "v"
+redline_rpm = 5800
+idle_rpm = 700
+inertia = 0.28
+torque_curve = [[1000, 330], [2000, 410], [3000, 445], [3600, 450], [4400, 420], [5200, 360], [5800, 310]]
+
+[[engine]]
+id = "bulick-3800"
+name = "Bulick 3800 V6"
+cylinders = 6
+layout = "v"
+redline_rpm = 5600
+idle_rpm = 650
+inertia = 0.18
+torque_curve = [[1000, 220], [2000, 265], [3000, 295], [4000, 305], [5000, 280], [5600, 250]]
+
+[[engine]]
+id = "lampone-57"
+name = "Lampone 5.7 V12"
+cylinders = 12
+layout = "v"
+redline_rpm = 7500
+idle_rpm = 1000
+inertia = 0.24
+torque_curve = [[1000, 300], [2000, 390], [3000, 450], [4000, 500], [5200, 540], [6000, 520], [6800, 480], [7500, 420]]
+
+[[engine]]
+id = "kummins-59"
+name = "Kummins 5.9 Turbodiesel I6"
+cylinders = 6
+layout = "inline"
+redline_rpm = 3400
+idle_rpm = 750
+inertia = 0.45
+torque_curve = [[800, 300], [1200, 440], [1600, 540], [2000, 520], [2500, 470], [3000, 390], [3400, 300]]
+
+[[engine]]
+id = "navistan-dt466"
+name = "Navistan DT466 Diesel I6"
+cylinders = 6
+layout = "inline"
+redline_rpm = 2800
+idle_rpm = 650
+inertia = 0.9
+torque_curve = [[800, 500], [1200, 800], [1400, 870], [1800, 820], [2200, 720], [2600, 600], [2900, 450]]
+
+[[engine]]
+id = "honka-1100"
+name = "Honka 1100 V4"
+cylinders = 4
+layout = "v"
+redline_rpm = 8500
+idle_rpm = 1100
+inertia = 0.06
+torque_curve = [[1500, 70], [3000, 85], [4500, 95], [6000, 105], [7500, 100], [8500, 85]]

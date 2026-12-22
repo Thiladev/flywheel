@@ -3,6 +3,10 @@
 //! - `debug:build`: build `flywheel-sa` for the game (32-bit Windows) and copy it as
 //!   `FlywheelSA.asi` into the game directory.
 //!
+//! - `report [name...]`: how every vehicle that has an entry drives, against how it would with
+//!   only the stock handling (0 to 100 km/h and top speed at full throttle, automatic). Name
+//!   vehicles to see only those, or `all` for every stock vehicle. Reads the game's data files.
+//!
 //! The game directory comes from `GTASA_DIR`, set in `.env` (see `.env.example`).
 
 use std::{
@@ -11,6 +15,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+mod report;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -23,7 +29,8 @@ fn main() -> Result<()> {
 
     match env::args().nth(1).as_deref() {
         Some("debug:build") => debug_build(&root),
-        _ => Err("usage: cargo xtask debug:build".into()),
+        Some("report") => report::run(&env::args().skip(2).collect::<Vec<_>>()),
+        _ => Err("usage: cargo xtask debug:build | report [name...|all]".into()),
     }
 }
 

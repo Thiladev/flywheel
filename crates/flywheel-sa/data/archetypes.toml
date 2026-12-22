@@ -1,0 +1,37 @@
+# What a kind of vehicle starts from. A vehicle names one, and what it sets itself wins.
+
+[[archetype]]
+id = "muscle"
+wheel_radius = 0.34
+[archetype.gearbox]
+final_drive = 3.42
+
+[[archetype]]
+id = "family-sedan"
+wheel_radius = 0.32
+[archetype.gearbox]
+final_drive = 2.84
+
+[[archetype]]
+id = "supercar"
+wheel_radius = 0.34
+[archetype.gearbox]
+final_drive = 4.0
+
+[[archetype]]
+id = "pickup-diesel"
+wheel_radius = 0.39
+[archetype.gearbox]
+final_drive = 3.54
+
+[[archetype]]
+id = "city-bus"
+wheel_radius = 0.50
+[archetype.gearbox]
+final_drive = 4.1
+
+[[archetype]]
+id = "touring-bike"
+wheel_radius = 0.31
+[archetype.gearbox]
+final_drive = 2.9

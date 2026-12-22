@@ -5,16 +5,20 @@
 mod version;
 
 // The logic of phase 2, tested on any host; only the Windows plugin uses it.
-#[cfg_attr(not(windows), allow(dead_code))]
-mod stock;
+pub mod stock;
+
+// The engines and vehicles the plugin knows, from built-in data and the user's files.
+pub mod vehicles;
+
+// The stock handling read from the game's data files, for tools.
+pub mod stock_data;
 
 // The logic of phase 5: bindings and device snapshots, tested on any host.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod input;
 
 // The logic of phase 4, tested on any host; only the Windows plugin uses it.
-#[cfg_attr(not(windows), allow(dead_code))]
-mod derive;
+pub mod derive;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod session;
 

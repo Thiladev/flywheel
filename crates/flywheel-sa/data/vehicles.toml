@@ -1,0 +1,62 @@
+# One entry per vehicle model, by the game's model id. What an entry leaves out comes from its
+# archetype, then from the stock handling.
+
+[[vehicle]]
+model = 475
+name = "sabre"
+inspired_by = "late 60s GM intermediate muscle car"
+archetype = "muscle"
+engine = "bowtie-jet-396"
+[vehicle.gearbox]
+forward = [2.52, 1.88, 1.46, 1.00]
+reverse = 2.59
+
+[[vehicle]]
+model = 479
+name = "regina"
+inspired_by = "mid-size family sedan, front-wheel drive"
+archetype = "family-sedan"
+engine = "bulick-3800"
+[vehicle.gearbox]
+forward = [2.92, 1.57, 1.00, 0.70]
+reverse = 2.38
+
+[[vehicle]]
+model = 411
+name = "infernus"
+inspired_by = "early 90s mid-engine V12 supercar"
+archetype = "supercar"
+engine = "lampone-57"
+[vehicle.gearbox]
+forward = [2.50, 1.68, 1.24, 0.98, 0.80]
+reverse = 2.70
+
+[[vehicle]]
+model = 600
+name = "picador"
+inspired_by = "full-size diesel pickup"
+archetype = "pickup-diesel"
+engine = "kummins-59"
+[vehicle.gearbox]
+forward = [5.61, 3.04, 1.67, 1.00, 0.75]
+reverse = 5.63
+
+[[vehicle]]
+model = 431
+name = "bus"
+inspired_by = "city transit bus"
+archetype = "city-bus"
+engine = "navistan-dt466"
+[vehicle.gearbox]
+forward = [3.51, 1.91, 1.43, 1.00]
+reverse = 4.80
+
+[[vehicle]]
+model = 523
+name = "hpv1000"
+inspired_by = "sport-touring police motorcycle"
+archetype = "touring-bike"
+engine = "honka-1100"
+[vehicle.gearbox]
+forward = [2.60, 1.85, 1.45, 1.20, 1.00]
+reverse = 3.9

@@ -36,6 +36,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "config")]
+mod catalog;
 mod coupling;
 mod curve;
 mod differential;
@@ -45,9 +47,12 @@ mod gearbox;
 mod models;
 mod pedals;
 mod power;
+mod trial;
 mod units;
 mod vehicle;
 
+#[cfg(feature = "config")]
+pub use catalog::{Catalog, VehicleEntry};
 pub use coupling::{Clutch, Coupling, TorqueConverter};
 pub use curve::Curve;
 pub use differential::DriveLayout;
@@ -63,5 +68,9 @@ pub use models::{
 };
 pub use pedals::{ClutchInput, Pedals};
 pub use power::{ElectricMotor, Engine, EngineSpec, MotorSpec, PowerInput, PowerSource};
+pub use trial::{Trial, full_throttle_run};
 pub use units::{RAD_S_PER_RPM, rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
-pub use vehicle::{Vehicle, VehicleClass, VehicleSpec};
+pub use vehicle::{
+    EngineDef, EngineLayout, EngineTuning, GearboxTuning, Tuning, Vehicle, VehicleClass,
+    VehicleParams, VehicleSpec, resolve,
+};

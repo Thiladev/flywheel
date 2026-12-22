@@ -236,6 +236,15 @@ Built and tested on the host (79 plugin tests, 68 drivetrain tests and 32 scenar
 
 Sources: [Army ordnance transmission manual](https://armyordnance.tpub.com/OD1710A/OD1710A0057.htm), [ls1tech: shift parameters for 4L60E](https://ls1tech.com/forums/automatic-transmission/1848812-shift-parameters-4l60e.html), [ls1tech: stock 4L60E tables](https://ls1tech.com/forums/pcm-diagnostics-tuning/1951723-stock-4l60e-tables.html), [Corvette Forum: shift points on 700R4/4L60](https://www.corvetteforum.com/forums/c4-tech-performance/468615-shift-points-on-700r4-4l60.html) (read through search results only, the page refused automated access), [Ford A4LD 1993 manual](https://www.fordservicecontent.dealerconnection.com/pubs/content/~WSPB/~MUS~LEN/20/SPB71A09.HTM), [Mazda automatic transaxle manual](https://mazda.ca/en/digital-owners-manual/2019/cx-9/contents/05300302.html).
 
+#### Step 2: vehicle data (built; one vehicle in six is filled in)
+
+A vehicle is now built in two steps: `resolve` (a spec from the game's stock handling plus a sparse `Tuning`, giving every number) and `Vehicle::build_params`. Engines, archetypes and vehicles are TOML entries (`flywheel-drivetrain`'s `catalog.rs`), keyed by the game's model id, built into the plugin from `crates/flywheel-sa/data/` and extended by `*.toml` files in a `flywheel` folder next to the exe. Format, layers and how to check them: `docs/vehicle-data.md`.
+
+- **Absolute engines:** a torque curve in N·m is used as it is, so a vehicle drives like its engine, not like the stock game. The stock top speed stays a ceiling: the drag is now chosen so that no gear's pull beats it between that speed and the redline (the first version only looked at the top gear, and long gearing ran away to 171 km/h on a car meant to stop at 140).
+- **Entries so far:** Sabre, Regina, Infernus, Picador, Bus, HPV1000 (of 160 stock cars and bikes), each with a fictional engine and the ratios of the kind of box it had.
+- **`cargo xtask report`:** 0 to 100 km/h and top speed for every entry against the same vehicle derived from the stock handling, flagging the ones that are far apart. The stock numbers come from the game's `handling.cfg` and `vehicles.ide`, which gives the stock handling of every model on the host.
+- **Not done:** the clutch capacity and the shift times are still the model's; a vehicle cannot choose its gearbox type (the player's setting wins); no reload while driving; the other 154 vehicles use the derived numbers.
+
 #### The rest of phase 6
 
 `handling.cfg` isn't enough on its own. It has mass (kg), gear count, top speed, drive type (F/R/4), engine type (P/D/E), drag, traction and flags (bike, van, bus, big, street racer, 1st/2nd-gear boost). `fEngineAcceleration` and `fEngineInertia` are abstract tuning values, not physical ones. It has no torque curve, power, idle or redline, gear ratios, final drive, clutch strength, or manual/automatic choice. Wheel radius comes from `vehicles.ide` (wheel scale), not `handling.cfg`.
@@ -289,11 +298,24 @@ Not done: exhaust crackle and pops, turbo and supercharger, gear whine, starter 
 - Default configs for the most-driven cars.
 - Packaging: `FlywheelSA.asi`, config folder, readme, install guide. Releases on GitHub.
 
+### Phase 10: Camera motion
+
+The stock camera sits rigidly behind the car, so a shift, a launch and a hard stop are only heard and seen on the gauges. Racing games move the camera to carry what the body feels: it drops back when the car accelerates, comes forward under braking, and gets a small jolt when the torque cuts out at a shift or comes back. This phase adds that, driven by the simulation.
+
+- **The signal.** The longitudinal acceleration of the car, which the session already has each frame (the net force over the mass), measured against the real velocity change so that brakes, collisions and slopes are included. On top of it, discrete events from the drivetrain: the torque cut and return at a shift, a clutch dump, the rev limiter, the engine starting and stalling.
+- **The motion.** A damped spring (a body on a neck) driven by that acceleration, giving a camera offset along its own back axis and a small pitch, clamped. Under-damped enough that a shift reads as a nod rather than a drift. Lateral acceleration (cornering) can use the same spring on the side axis later.
+- **Optional:** a field of view that widens a little with speed, as racing games do.
+- **How in SA.** Find where the camera's final position is worked out for the car-follow modes (chase, bumper, hood, cinematic) and nudge it after the game has computed it, with the original function called untouched. The addresses are to be found and checked like the others (version check, offset assertions, logging). Only while a Flywheel session is driving the player's car, and never during scripted cameras or cutscenes.
+- **Config.** A master strength (0 turns it off, and the default is modest because some players get motion sick), a strength per camera mode, FOV on or off, and a key to toggle it with the rest of Flywheel.
+
+**Done when:** a hard launch visibly pulls the camera back and it settles, a shift gives a small dip and recovery, braking pushes the camera forward, nothing moves at idle, it looks the same at 30 and 60 fps, and with it off the camera is exactly the stock one.
+
 ## Risks
 
 - **Wrong offsets or addresses** compile fine and crash the game. Guarded by start-up version checks, offset assertions and logging.
 - **SA's frame-rate-dependent physics** can make the clutch unstable. Guarded by fixed sub-stepping inside the sim.
 - **Mixing with other mods** that hook the same functions (for example handling mods). Test with a clean install first, then with common mod setups.
+- **The camera hook** may not be a single clean place: SA has several follow modes, and other camera mods hook the same code. Phase 10 is independent of the rest, so it can slip or be dropped without blocking anything.
 - **Engine audio** could take much longer than expected. Phase 7 is independent, so it can slip without blocking the rest.
 
 ## Open decisions
