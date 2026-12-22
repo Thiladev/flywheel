@@ -54,7 +54,7 @@ pub fn vehicle_inertia() -> f64 {
 pub fn manual_car() -> (Drivetrain, Car) {
     let mut drivetrain = Drivetrain::new(
         engine(),
-        Coupling::Clutch(Clutch::new(350.0).unwrap()),
+        Clutch::new(350.0).unwrap(),
         ManualGearbox::h_pattern(manual_ratios(), 0.2).unwrap(),
         DriveLayout::Rear,
         vehicle_inertia(),
@@ -69,7 +69,7 @@ pub fn manual_car() -> (Drivetrain, Car) {
 pub fn manual_car_in(gear: Gear) -> (Drivetrain, Car) {
     let mut drivetrain = Drivetrain::new(
         engine(),
-        Coupling::Clutch(Clutch::new(350.0).unwrap()),
+        Clutch::new(350.0).unwrap(),
         ManualGearbox::h_pattern(manual_ratios(), 0.2)
             .unwrap()
             .in_gear(gear)
@@ -103,9 +103,22 @@ pub fn clutch_release(time: f64, seconds: f64) -> f64 {
 }
 
 pub fn auto_car() -> (Drivetrain, Car) {
+    auto_car_with(false)
+}
+
+/// The automatic car, with or without a lock-up clutch on its converter. The clutch holds 210 N·m
+/// (a little over the engine's peak) and is applied from third gear up, above 1800 rpm, with the
+/// pedal under 60 %; it lets go over 80 % below the top gear.
+pub fn auto_car_with(lockup: bool) -> (Drivetrain, Car) {
+    let converter = TorqueConverter::from_stall(190.0, 2800.0).unwrap();
+    let converter = if lockup {
+        converter.with_lockup(210.0).unwrap()
+    } else {
+        converter
+    };
     let mut drivetrain = Drivetrain::new(
         engine(),
-        Coupling::Converter(TorqueConverter::from_stall(190.0, 2800.0).unwrap()),
+        converter,
         AutomaticGearbox::new(
             GearRatios::new([3.6, 2.1, 1.45, 1.0, 0.75], 3.5, 3.6, 0.9).unwrap(),
             AutomaticSpec {
@@ -116,6 +129,15 @@ pub fn auto_car() -> (Drivetrain, Car) {
                 pedal_exponent: 1.0,
                 min_shift_interval: 0.7,
                 shift_time: 0.0,
+                lockup: lockup.then_some(LockupSpec {
+                    min_gear: 3,
+                    min_input_rpm: 1800.0,
+                    release_pedal: 0.8,
+                    apply_pedal: 0.6,
+                    apply_time: 0.5,
+                    release_time: 0.15,
+                    settle_time: 1.0,
+                }),
             },
         )
         .unwrap(),
@@ -139,7 +161,7 @@ pub fn electric_car() -> (Drivetrain, Car) {
     .unwrap();
     let drivetrain = Drivetrain::new(
         motor,
-        Coupling::Direct,
+        DirectCoupling,
         SingleSpeedGearbox::new(GearRatios::new([9.0], 9.0, 1.0, 0.97).unwrap()).unwrap(),
         DriveLayout::Rear,
         reflected_vehicle_inertia(1800.0, WHEEL_RADIUS),

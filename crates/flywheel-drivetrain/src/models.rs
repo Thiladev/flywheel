@@ -47,7 +47,7 @@ pub struct Fitting<'a> {
 
 /// The coupling and gearbox a model built, and the gear the vehicle was joined in.
 pub struct Built {
-    pub coupling: Coupling,
+    pub coupling: Box<dyn Coupling>,
     pub gearbox: Box<dyn Gearbox>,
     pub gear: Gear,
 }

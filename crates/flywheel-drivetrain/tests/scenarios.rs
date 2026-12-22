@@ -14,7 +14,7 @@ fn a_stopped_engine_stays_stopped_and_the_starter_starts_it() {
     let (mut drivetrain, mut car) = manual_car();
     let mut cold = Drivetrain::new(
         engine(),
-        Coupling::Clutch(Clutch::new(350.0).unwrap()),
+        Clutch::new(350.0).unwrap(),
         ManualGearbox::h_pattern(manual_ratios(), 0.2).unwrap(),
         DriveLayout::Rear,
         vehicle_inertia(),
@@ -622,6 +622,118 @@ fn an_automatic_reaches_100_kmh_and_shifts_down_when_slowing() {
     assert_eq!(gear, Gear::Forward(1));
 }
 
+/// Full throttle to 100 km/h, then a light pedal, in the automatic car with a lock-up clutch.
+/// Returns the car and the output of the last frame.
+fn cruising_locked_car() -> (Drivetrain, Car) {
+    let (mut drivetrain, mut car) = auto_car_with(true);
+    drive(&mut drivetrain, &mut car);
+    while car.kmh() < 100.0 {
+        car.frame(&mut drivetrain, FRAME, throttle(1.0));
+    }
+    // A light pedal holds the speed or lets it ease off; the clutch comes on within a few seconds.
+    run(&mut drivetrain, &mut car, 6.0, throttle(0.4));
+    (drivetrain, car)
+}
+
+#[test]
+fn the_converter_stays_open_for_a_launch_and_in_the_lower_gears() {
+    let (mut drivetrain, mut car) = auto_car_with(true);
+    drive(&mut drivetrain, &mut car);
+    let mut seen = 0;
+    while car.kmh() < 100.0 {
+        let output = car.frame(&mut drivetrain, FRAME, throttle(1.0));
+        if matches!(output.gear, Gear::Forward(1 | 2)) {
+            assert!(!output.clutch_locked, "locked in {:?}", output.gear);
+            seen += 1;
+        }
+    }
+    assert!(seen > 60, "only {seen} frames in the lower gears");
+}
+
+#[test]
+fn a_light_pedal_in_a_high_gear_locks_the_converter_and_the_engine_follows_the_wheels() {
+    let (mut drivetrain, mut car) = cruising_locked_car();
+    let output = car.frame(&mut drivetrain, FRAME, throttle(0.4));
+    assert!(
+        matches!(output.gear, Gear::Forward(3..)),
+        "{:?}",
+        output.gear
+    );
+    assert!(output.clutch_locked, "open in {:?}", output.gear);
+    assert!(output.slip_speed.abs() < 1e-9, "{}", output.slip_speed);
+}
+
+#[test]
+fn a_locked_converter_lets_go_for_a_kickdown() {
+    let (mut drivetrain, mut car) = cruising_locked_car();
+    assert!(
+        car.frame(&mut drivetrain, FRAME, throttle(0.4))
+            .clutch_locked
+    );
+    // The pedal goes flat down. Unless the box is already in its top gear the clutch lets go
+    // within a fraction of a second, and the engine is free to rev above the wheels.
+    let top = Gear::Forward(5);
+    let mut open_after = None;
+    let mut gear_when_pressed = None;
+    for i in 0..(1.0 / FRAME) as usize {
+        let output = car.frame(&mut drivetrain, FRAME, throttle(1.0));
+        gear_when_pressed.get_or_insert(output.gear);
+        if !output.clutch_locked && open_after.is_none() {
+            open_after = Some(i as f64 * FRAME);
+        }
+    }
+    if gear_when_pressed != Some(top) {
+        let open_after = open_after.expect("the clutch never let go");
+        assert!(open_after < 0.5, "let go after {open_after:.2} s");
+    }
+}
+
+#[test]
+fn the_converter_is_open_during_a_shift_and_the_clutch_comes_back_after_it() {
+    let (mut drivetrain, mut car) = cruising_locked_car();
+    // Ask for second gear by range: the box drops to it and the converter must be open there.
+    let mut input = throttle(0.3);
+    input.shift = ShiftRequest::Gear(Gear::Forward(2));
+    let mut output = car.frame(&mut drivetrain, FRAME, input);
+    for _ in 0..(0.5 / FRAME) as usize {
+        output = car.frame(&mut drivetrain, FRAME, throttle(0.3));
+    }
+    assert!(!output.clutch_locked, "locked in {:?}", output.gear);
+    // Back to the full range, and a few seconds later it is locked again.
+    let mut input = throttle(0.4);
+    input.shift = ShiftRequest::Gear(Gear::Forward(5));
+    car.frame(&mut drivetrain, FRAME, input);
+    let output = run(&mut drivetrain, &mut car, 12.0, throttle(0.4));
+    assert!(output.clutch_locked, "open in {:?}", output.gear);
+}
+
+#[test]
+fn a_lockup_clutch_does_not_change_how_fast_the_car_goes_only_what_the_engine_does() {
+    // Locking the converter takes the slip out of the driveline: the engine turns with the wheels
+    // instead of above them. It must not make the car quicker or slower, because the converter
+    // passed the same torque either way.
+    let run_at_55 = |lockup: bool| {
+        let (mut drivetrain, mut car) = auto_car_with(lockup);
+        drive(&mut drivetrain, &mut car);
+        while car.kmh() < 100.0 {
+            car.frame(&mut drivetrain, FRAME, throttle(1.0));
+        }
+        let output = run(&mut drivetrain, &mut car, 12.0, throttle(0.55));
+        (car.kmh(), rad_s_to_rpm(output.engine_speed))
+    };
+    let ((open_speed, open_rpm), (locked_speed, locked_rpm)) = (run_at_55(false), run_at_55(true));
+    println!(
+        "after 12 s at 55 %: {open_speed:.1} km/h at {open_rpm:.0} rpm open, \
+         {locked_speed:.1} km/h at {locked_rpm:.0} rpm locked"
+    );
+    assert!((locked_speed - open_speed).abs() < 4.0);
+    // The engine turns slower: that is the slip that is gone.
+    assert!(
+        locked_rpm < open_rpm - 100.0,
+        "{open_rpm:.0} against {locked_rpm:.0}"
+    );
+}
+
 #[test]
 fn an_electric_car_has_instant_torque_regen_and_never_stalls() {
     let (mut drivetrain, mut car) = electric_car();
@@ -683,7 +795,7 @@ fn an_electric_motor_holds_torque_to_the_base_speed_then_constant_power() {
 fn all_wheel_drive_splits_the_torque_between_axles() {
     let mut drivetrain = Drivetrain::new(
         engine(),
-        Coupling::Clutch(Clutch::new(350.0).unwrap()),
+        Clutch::new(350.0).unwrap(),
         ManualGearbox::h_pattern(manual_ratios(), 0.2)
             .unwrap()
             .in_gear(Gear::Forward(2))
@@ -740,7 +852,7 @@ fn hostile_inputs_do_not_break_the_simulation() {
 fn a_direct_coupling_needs_a_motor_that_can_reverse() {
     let result = Drivetrain::new(
         engine(),
-        Coupling::Direct,
+        DirectCoupling,
         SingleSpeedGearbox::new(GearRatios::new([9.0], 9.0, 1.0, 0.97).unwrap()).unwrap(),
         DriveLayout::Rear,
         100.0,
@@ -879,7 +991,7 @@ fn turbo_car_at(gear: Gear, rpm: f64) -> (Drivetrain, Car) {
     };
     let mut drivetrain = Drivetrain::new(
         Engine::new(spec).unwrap(),
-        Coupling::Clutch(Clutch::new(350.0).unwrap()),
+        Clutch::new(350.0).unwrap(),
         ManualGearbox::h_pattern(manual_ratios(), 0.2)
             .unwrap()
             .in_gear(gear)

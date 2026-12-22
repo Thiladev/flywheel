@@ -19,7 +19,7 @@
 //! let gearbox = SingleSpeedGearbox::new(GearRatios::new([9.0], 9.0, 1.0, 0.97)?)?;
 //! let mut drivetrain = Drivetrain::new(
 //!     motor,
-//!     Coupling::Direct,
+//!     DirectCoupling,
 //!     gearbox,
 //!     DriveLayout::Rear,
 //!     reflected_vehicle_inertia(1800.0, 0.33),
@@ -53,14 +53,14 @@ mod vehicle;
 
 #[cfg(feature = "config")]
 pub use catalog::{Catalog, VehicleEntry};
-pub use coupling::{Clutch, Coupling, TorqueConverter};
+pub use coupling::{Clutch, Coupling, DirectCoupling, Driveline, TorqueConverter};
 pub use curve::Curve;
 pub use differential::DriveLayout;
 pub use drivetrain::{Drivetrain, Input, MAX_FRAME_TIME, MAX_SUBSTEP, Output};
 pub use error::ConfigError;
 pub use gearbox::{
-    AutomaticGearbox, AutomaticSpec, Gear, GearRatios, Gearbox, GearboxInput, ManualGearbox,
-    ManualKind, ShiftOutcome, ShiftRequest, SingleSpeedGearbox,
+    AutomaticGearbox, AutomaticSpec, Gear, GearRatios, Gearbox, GearboxInput, LockupSpec,
+    ManualGearbox, ManualKind, ShiftOutcome, ShiftRequest, SingleSpeedGearbox,
 };
 pub use models::{
     Built, DriverInput, Fitting, GearboxModel, GearboxType, JOIN_MAX_SHARE, JOIN_STANDSTILL,

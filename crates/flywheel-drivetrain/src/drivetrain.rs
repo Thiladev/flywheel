@@ -1,7 +1,7 @@
 //! The drivetrain: a power source, a clutch or converter, a gearbox and a differential, stepped at
 //! a fixed internal rate.
 
-use crate::coupling::Coupling;
+use crate::coupling::{Coupling, Driveline};
 use crate::differential::DriveLayout;
 use crate::error::{ConfigError, ensure, positive};
 use crate::gearbox::{Gear, Gearbox, GearboxInput, ShiftOutcome, ShiftRequest};
@@ -100,7 +100,7 @@ impl Output {
 /// automatic gearbox shifts by.
 pub struct Drivetrain {
     power: Box<dyn PowerSource>,
-    coupling: Coupling,
+    coupling: Box<dyn Coupling>,
     gearbox: Box<dyn Gearbox>,
     layout: DriveLayout,
     vehicle_inertia: f64,
@@ -121,11 +121,11 @@ impl Drivetrain {
     /// [`reflected_vehicle_inertia`](crate::reflected_vehicle_inertia).
     ///
     /// # Errors
-    /// When the inertia or the layout is invalid, or a [`Coupling::Direct`] is paired with a power
+    /// When the inertia or the layout is invalid, or a [`DirectCoupling`](crate::DirectCoupling) is paired with a power
     /// source that cannot turn backwards.
     pub fn new(
         power: impl PowerSource + 'static,
-        coupling: Coupling,
+        coupling: impl Coupling + 'static,
         gearbox: impl Gearbox + 'static,
         layout: DriveLayout,
         vehicle_inertia: f64,
@@ -136,12 +136,12 @@ impl Drivetrain {
         )?;
         layout.validate()?;
         ensure(
-            !matches!(coupling, Coupling::Direct) || power.can_reverse(),
+            !coupling.needs_reversible_source() || power.can_reverse(),
             "a direct coupling needs a power source that can turn backwards",
         )?;
         Ok(Self {
             power: Box::new(power),
-            coupling,
+            coupling: Box::new(coupling),
             gearbox: Box::new(gearbox),
             layout,
             vehicle_inertia,
@@ -284,7 +284,7 @@ impl Drivetrain {
             self.locked = false;
             self.last_ratio = ratio;
         }
-        if ratio != 0.0 && matches!(self.coupling, Coupling::Direct) && !self.locked {
+        if ratio != 0.0 && self.coupling.always_locked() && !self.locked {
             self.locked = true;
             self.power.set_speed(ratio * self.wheel_speed);
         }
@@ -321,7 +321,9 @@ impl Drivetrain {
                 locked_solution(engine_torque, inertia, vehicle, ratio, external, efficiency);
 
             if self.coupling.lockable() {
-                let capacity = self.coupling.capacity(input.clutch);
+                let capacity = self
+                    .coupling
+                    .holding_torque(input.clutch, self.gearbox.lockup());
                 let feasible = can_reverse || input_speed >= 0.0;
                 let required = solution.clutch_torque.abs();
                 if self.locked {
@@ -329,6 +331,7 @@ impl Drivetrain {
                         self.locked = false;
                     }
                 } else if feasible
+                    && capacity > 0.0
                     && (engine_speed - input_speed).abs() <= self.coupling.slip_speed()
                     && required <= capacity
                 {
@@ -346,25 +349,21 @@ impl Drivetrain {
                 new_wheel_speed = speed / ratio;
                 wheel_torque = solution.efficiency * ratio * solution.clutch_torque;
             } else {
-                let clutch_torque = match &self.coupling {
-                    Coupling::Converter(converter) => converter.torque(engine_speed, input_speed),
-                    Coupling::Clutch(_) => slipping_clutch_torque(
-                        &Slip {
-                            engine_torque,
-                            engine_inertia: inertia,
-                            vehicle_inertia: vehicle,
-                            ratio,
-                            external,
-                            efficiency,
-                            slip: engine_speed - input_speed,
-                            capacity: self.coupling.capacity(input.clutch),
-                            slip_speed: self.coupling.slip_speed(),
-                        },
-                        h,
-                    ),
-                    // A direct coupling is always locked while a gear is engaged.
-                    Coupling::Direct => 0.0,
-                };
+                let clutch_torque = self.coupling.slipping_torque(
+                    &Driveline {
+                        engine_speed,
+                        input_speed,
+                        engine_torque,
+                        engine_inertia: inertia,
+                        vehicle_inertia: vehicle,
+                        ratio,
+                        external,
+                        efficiency,
+                    },
+                    input.clutch,
+                    self.gearbox.lockup(),
+                    h,
+                );
                 self.load = load_share(engine_torque, clutch_torque);
                 let efficiency = if clutch_torque >= 0.0 {
                     efficiency
@@ -449,40 +448,5 @@ fn locked_solution(
         engine_accel,
         clutch_torque,
         efficiency: e,
-    }
-}
-
-/// What a slipping friction clutch sees in one sub-step.
-struct Slip {
-    engine_torque: f64,
-    engine_inertia: f64,
-    vehicle_inertia: f64,
-    ratio: f64,
-    external: f64,
-    efficiency: f64,
-    /// Engine speed minus gearbox input speed, rad/s.
-    slip: f64,
-    capacity: f64,
-    slip_speed: f64,
-}
-
-/// Torque of a slipping friction clutch: `capacity * clamp(slip / slip_speed, -1, 1)`, solved
-/// implicitly for the slip at the end of the step. An explicit step is unstable for a strong
-/// clutch on a light engine; this one is not.
-fn slipping_clutch_torque(c: &Slip, h: f64) -> f64 {
-    // d(slip)/dt = a - b * clutch_torque
-    let a = c.engine_torque / c.engine_inertia - c.ratio * c.external / c.vehicle_inertia;
-    let free = c.slip + h * a;
-    let e = if free >= 0.0 {
-        c.efficiency
-    } else {
-        1.0 / c.efficiency
-    };
-    let b = 1.0 / c.engine_inertia + e * c.ratio * c.ratio / c.vehicle_inertia;
-    let unsaturated = free / (1.0 + h * b * c.capacity / c.slip_speed);
-    if unsaturated.abs() <= c.slip_speed {
-        c.capacity * unsaturated / c.slip_speed
-    } else {
-        c.capacity * unsaturated.signum()
     }
 }

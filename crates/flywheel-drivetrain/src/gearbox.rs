@@ -178,6 +178,12 @@ pub trait Gearbox: Send {
         None
     }
 
+    /// How far the box has applied the lock-up clutch of a torque converter, 0 (open) to 1 (fully
+    /// applied). Zero for a box that has none, and for any box not used with a converter.
+    fn lockup(&self) -> f64 {
+        0.0
+    }
+
     /// Advances shifts by `dt`, handles the driver's request and any automatic shift schedule.
     fn update(&mut self, dt: f64, input: &GearboxInput) -> ShiftOutcome;
 }
@@ -207,6 +213,10 @@ impl Gearbox for Box<dyn Gearbox> {
 
     fn range_limit(&self) -> Option<u8> {
         (**self).range_limit()
+    }
+
+    fn lockup(&self) -> f64 {
+        (**self).lockup()
     }
 
     fn update(&mut self, dt: f64, input: &GearboxInput) -> ShiftOutcome {
@@ -455,6 +465,32 @@ pub struct AutomaticSpec {
     pub min_shift_interval: f64,
     /// How long a shift takes, seconds. Zero for an instant shift.
     pub shift_time: f64,
+    /// When the converter's lock-up clutch is applied. `None` for a box that never applies it.
+    pub lockup: Option<LockupSpec>,
+}
+
+/// When an automatic applies the lock-up clutch of its torque converter: in the upper gears, above
+/// a minimum speed, with the pedal not far down, and a moment after a shift. It lets go again when
+/// the pedal goes well down (so a kickdown gets the converter's slip back), when the road speed
+/// drops too low for the engine, and at every shift. In the top gear the pedal does not release
+/// it: the engine is not accelerating hard there, and slip would only waste its power.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LockupSpec {
+    /// The lowest gear in which the clutch is applied.
+    pub min_gear: u8,
+    /// The speed of the input shaft below which it is open, RPM.
+    pub min_input_rpm: f64,
+    /// The pedal above which an applied clutch lets go (below the top gear), 0 to 1.
+    pub release_pedal: f64,
+    /// The pedal that must be undercut before an open clutch is applied again, 0 to 1. Below
+    /// `release_pedal`, so the clutch does not flutter at one pedal position.
+    pub apply_pedal: f64,
+    /// Time to apply the clutch fully, seconds.
+    pub apply_time: f64,
+    /// Time to let go fully, seconds. Shorter than `apply_time`.
+    pub release_time: f64,
+    /// How long after a shift before the clutch is applied, seconds.
+    pub settle_time: f64,
 }
 
 /// An automatic gearbox (to be used with a [`TorqueConverter`](crate::TorqueConverter)): you select
@@ -468,6 +504,9 @@ pub struct AutomaticGearbox {
     /// The range selected: the highest gear the box may use. The top gear is "drive"; the lower
     /// ones are the 3, 2 and 1 positions that hold a gear for engine braking.
     limit: u8,
+    /// How far the lock-up clutch is applied, 0 to 1, and whether it is being asked to apply.
+    lock: f64,
+    lock_wanted: bool,
 }
 
 impl AutomaticGearbox {
@@ -511,11 +550,33 @@ impl AutomaticGearbox {
             spec.shift_time.is_finite() && spec.shift_time >= 0.0,
             "shift time must not be negative",
         )?;
+        if let Some(lockup) = &spec.lockup {
+            ensure(
+                lockup.min_gear >= 1 && positive(lockup.min_input_rpm),
+                "the lock-up needs a gear of 1 or more and a positive speed",
+            )?;
+            ensure(
+                lockup.apply_pedal > 0.0
+                    && lockup.apply_pedal < lockup.release_pedal
+                    && lockup.release_pedal <= 1.0,
+                "the lock-up must apply at a lighter pedal than it releases at, within 0 to 1",
+            )?;
+            ensure(
+                positive(lockup.apply_time) && positive(lockup.release_time),
+                "the lock-up times must be positive",
+            )?;
+            ensure(
+                lockup.settle_time.is_finite() && lockup.settle_time >= 0.0,
+                "the lock-up settle time must not be negative",
+            )?;
+        }
         Ok(Self {
             limit: ratios.forward_gears(),
             selector: Selector::new(ratios, spec.shift_time),
             spec,
             since_shift: 0.0,
+            lock: 0.0,
+            lock_wanted: false,
         })
     }
 
@@ -537,6 +598,38 @@ impl AutomaticGearbox {
     fn threshold(&self, pair: (f64, f64), pedal: f64) -> f64 {
         let shaped = pedal.clamp(0.0, 1.0).powf(self.spec.pedal_exponent);
         pair.0 + (pair.1 - pair.0) * shaped
+    }
+
+    /// Moves the lock-up clutch toward what the schedule wants.
+    fn step_lockup(&mut self, dt: f64, input: &GearboxInput) {
+        let Some(spec) = self.spec.lockup else {
+            return;
+        };
+        let ratios = &self.selector.ratios;
+        let wanted = match self.selector.current {
+            Gear::Forward(gear) if self.selector.pending.is_none() => {
+                let rpm = rad_s_to_rpm(ratios.total(Gear::Forward(gear)) * input.wheel_speed);
+                let pedal = input.throttle.clamp(0.0, 1.0);
+                // Hysteresis: it takes a lighter pedal to apply the clutch than to keep it.
+                let pedal_limit = if self.lock_wanted {
+                    spec.release_pedal
+                } else {
+                    spec.apply_pedal
+                };
+                gear >= spec.min_gear
+                    && self.since_shift >= spec.settle_time
+                    && rpm >= spec.min_input_rpm
+                    && (gear == ratios.forward_gears() || pedal <= pedal_limit)
+            }
+            _ => false,
+        };
+        self.lock_wanted = wanted;
+        let step = if wanted {
+            dt / spec.apply_time
+        } else {
+            -dt / spec.release_time
+        };
+        self.lock = (self.lock + step).clamp(0.0, 1.0);
     }
 }
 
@@ -561,9 +654,14 @@ impl Gearbox for AutomaticGearbox {
         Some(self.limit)
     }
 
+    fn lockup(&self) -> f64 {
+        self.lock
+    }
+
     fn update(&mut self, dt: f64, input: &GearboxInput) -> ShiftOutcome {
         self.selector.tick(dt);
         self.since_shift += dt;
+        self.step_lockup(dt, input);
 
         match input.shift {
             ShiftRequest::None => {}
@@ -926,6 +1024,7 @@ mod tests {
                     upshift_load_margin: 1.0,
                     min_shift_interval: 0.0,
                     shift_time: 0.0,
+                    lockup: None,
                 },
             )
             .unwrap()
@@ -958,6 +1057,7 @@ mod tests {
             upshift_load_margin: 1.25,
             min_shift_interval: 0.5,
             shift_time: 0.0,
+            lockup: None,
         };
         assert!(AutomaticGearbox::new(ratios(), spec(1.0)).is_ok());
         assert!(AutomaticGearbox::new(ratios(), spec(0.5)).is_err());
@@ -1003,6 +1103,7 @@ mod tests {
                 pedal_exponent: 1.0,
                 min_shift_interval: 0.5,
                 shift_time: 0.0,
+                lockup: None,
             },
         )
         .unwrap()
@@ -1021,6 +1122,149 @@ mod tests {
             road_load,
             ..GearboxInput::default()
         }
+    }
+
+    fn lockup_spec() -> LockupSpec {
+        LockupSpec {
+            min_gear: 3,
+            min_input_rpm: 1500.0,
+            release_pedal: 0.8,
+            apply_pedal: 0.6,
+            apply_time: 0.5,
+            release_time: 0.1,
+            settle_time: 0.5,
+        }
+    }
+
+    /// An automatic with a lock-up clutch, in `gear`.
+    fn locking(gear: u8) -> AutomaticGearbox {
+        let mut spec = AutomaticSpec {
+            upshift_rpm: (2200.0, 6000.0),
+            downshift_rpm: (1000.0, 3000.0),
+            engine_torque: Curve::constant(150.0),
+            upshift_load_margin: 1.25,
+            pedal_exponent: 1.0,
+            min_shift_interval: 0.5,
+            shift_time: 0.0,
+            lockup: Some(lockup_spec()),
+        };
+        spec.lockup = Some(lockup_spec());
+        AutomaticGearbox::new(ratios(), spec)
+            .unwrap()
+            .in_gear(Gear::Forward(gear))
+            .unwrap()
+    }
+
+    /// Holds the input shaft at `rpm` with the pedal at `pedal` for `seconds`.
+    fn hold(gearbox: &mut AutomaticGearbox, rpm: f64, pedal: f64, seconds: f64) {
+        for _ in 0..(seconds / 0.001).round() as usize {
+            let input = at_rpm(gearbox, rpm, pedal, 0.0);
+            gearbox.update(0.001, &input);
+        }
+    }
+
+    #[test]
+    fn a_box_with_no_lockup_never_applies_it() {
+        let mut gearbox = automatic().in_gear(Gear::Forward(4)).unwrap();
+        hold(&mut gearbox, 3500.0, 0.3, 3.0);
+        assert_eq!(gearbox.lockup(), 0.0);
+    }
+
+    #[test]
+    fn the_clutch_applies_gradually_after_the_settle_time_in_a_high_gear() {
+        let mut gearbox = locking(4);
+        hold(&mut gearbox, 3500.0, 0.3, 0.4);
+        assert_eq!(gearbox.lockup(), 0.0, "applied before the settle time");
+        hold(&mut gearbox, 3500.0, 0.3, 0.35);
+        let part = gearbox.lockup();
+        assert!(0.0 < part && part < 1.0, "{part}");
+        hold(&mut gearbox, 3500.0, 0.3, 1.0);
+        assert_eq!(gearbox.lockup(), 1.0);
+    }
+
+    #[test]
+    fn the_clutch_stays_open_below_its_gear_and_its_speed() {
+        let mut low_gear = locking(2);
+        hold(&mut low_gear, 2000.0, 0.3, 3.0);
+        assert_eq!(low_gear.lockup(), 0.0);
+        let mut slow = locking(4);
+        hold(&mut slow, 1400.0, 0.3, 3.0);
+        assert_eq!(slow.lockup(), 0.0);
+    }
+
+    #[test]
+    fn a_heavy_pedal_lets_go_below_the_top_gear_but_not_in_it() {
+        let mut third = locking(3);
+        hold(&mut third, 3000.0, 0.3, 2.0);
+        assert_eq!(third.lockup(), 1.0);
+        hold(&mut third, 3000.0, 0.95, 0.2);
+        assert_eq!(third.lockup(), 0.0, "still applied at a flat pedal");
+
+        let mut top = locking(4);
+        hold(&mut top, 3500.0, 0.3, 2.0);
+        assert_eq!(top.lockup(), 1.0);
+        hold(&mut top, 3500.0, 0.95, 1.0);
+        assert_eq!(top.lockup(), 1.0, "let go in the top gear");
+    }
+
+    #[test]
+    fn the_pedal_needs_to_come_back_further_to_apply_than_to_keep_the_clutch() {
+        let mut gearbox = locking(3);
+        hold(&mut gearbox, 3000.0, 0.3, 2.0);
+        // Between the apply and release pedals an applied clutch stays applied...
+        hold(&mut gearbox, 3000.0, 0.7, 1.0);
+        assert_eq!(gearbox.lockup(), 1.0);
+        // ...and an open one stays open.
+        hold(&mut gearbox, 3000.0, 0.95, 0.3);
+        assert_eq!(gearbox.lockup(), 0.0);
+        hold(&mut gearbox, 3000.0, 0.7, 2.0);
+        assert_eq!(gearbox.lockup(), 0.0);
+        hold(&mut gearbox, 3000.0, 0.3, 2.0);
+        assert_eq!(gearbox.lockup(), 1.0);
+    }
+
+    #[test]
+    fn the_clutch_lets_go_for_a_shift_and_waits_before_it_comes_back() {
+        let mut gearbox = locking(4);
+        hold(&mut gearbox, 3500.0, 0.3, 2.0);
+        assert_eq!(gearbox.lockup(), 1.0);
+        // The range selector asks for third: the box shifts down at once (instant shifts here).
+        let mut input = at_rpm(&gearbox, 3500.0, 0.3, 0.0);
+        input.shift = ShiftRequest::Gear(Gear::Forward(3));
+        gearbox.update(0.001, &input);
+        hold(&mut gearbox, 3000.0, 0.3, 0.15);
+        assert_eq!(gearbox.lockup(), 0.0);
+        hold(&mut gearbox, 3000.0, 0.3, 2.0);
+        assert_eq!(gearbox.lockup(), 1.0);
+    }
+
+    #[test]
+    fn a_bad_lockup_schedule_is_refused() {
+        let build = |change: &dyn Fn(&mut LockupSpec)| {
+            let mut lockup = lockup_spec();
+            change(&mut lockup);
+            AutomaticGearbox::new(
+                ratios(),
+                AutomaticSpec {
+                    upshift_rpm: (2200.0, 6000.0),
+                    downshift_rpm: (1000.0, 3000.0),
+                    engine_torque: Curve::constant(150.0),
+                    upshift_load_margin: 1.25,
+                    pedal_exponent: 1.0,
+                    min_shift_interval: 0.5,
+                    shift_time: 0.0,
+                    lockup: Some(lockup),
+                },
+            )
+        };
+        assert!(build(&|_| {}).is_ok());
+        assert!(build(&|l| l.min_gear = 0).is_err());
+        assert!(build(&|l| l.min_input_rpm = 0.0).is_err());
+        assert!(build(&|l| l.apply_pedal = 0.9).is_err());
+        assert!(build(&|l| l.release_pedal = 1.2).is_err());
+        assert!(build(&|l| l.apply_time = 0.0).is_err());
+        assert!(build(&|l| l.release_time = -1.0).is_err());
+        assert!(build(&|l| l.settle_time = -0.1).is_err());
     }
 
     fn select_drive(gearbox: &mut AutomaticGearbox) {
@@ -1178,6 +1422,7 @@ mod tests {
             pedal_exponent: 1.0,
             min_shift_interval: 0.5,
             shift_time: 0.0,
+            lockup: None,
         };
         assert!(AutomaticGearbox::new(ratios(), good.clone()).is_ok());
         let hunting = AutomaticSpec {

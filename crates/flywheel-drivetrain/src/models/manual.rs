@@ -1,7 +1,7 @@
 //! A manual gearbox: a clutch pedal and a gear lever (an H-pattern or sequential).
 
 use super::{Built, DriverInput, Fitting, GearboxModel, LeverControl, join_gear};
-use crate::coupling::{Clutch, Coupling};
+use crate::coupling::Clutch;
 use crate::error::ConfigError;
 use crate::gearbox::{CLUTCH_REQUIRED, Gear, ManualGearbox, ManualKind, ShiftRequest};
 
@@ -37,7 +37,7 @@ impl GearboxModel for Manual {
         }?
         .in_gear(gear)?;
         Ok(Built {
-            coupling: Coupling::Clutch(clutch),
+            coupling: Box::new(clutch),
             gearbox: Box::new(gearbox),
             gear,
         })
@@ -147,7 +147,7 @@ mod tests {
                     manual,
                 })
                 .unwrap();
-            assert!(matches!(built.coupling, Coupling::Clutch(_)));
+            assert!(built.coupling.lockable() && !built.coupling.always_locked());
             assert_eq!(built.gear, Gear::Neutral);
         }
     }

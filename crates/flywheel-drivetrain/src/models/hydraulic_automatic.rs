@@ -11,10 +11,12 @@
 
 use super::join_gear;
 use super::{Built, DriverInput, Fitting, GearboxModel, JOIN_STANDSTILL, LeverControl, Wants};
-use crate::coupling::{Coupling, TorqueConverter};
+use crate::coupling::TorqueConverter;
 use crate::curve::Curve;
 use crate::error::ConfigError;
-use crate::gearbox::{AutomaticGearbox, AutomaticSpec, Gear, GearRatios, ManualKind, ShiftRequest};
+use crate::gearbox::{
+    AutomaticGearbox, AutomaticSpec, Gear, GearRatios, LockupSpec, ManualKind, ShiftRequest,
+};
 
 /// A change of range takes about this long, in seconds.
 const SHIFT_TIME: f64 = 0.3;
@@ -23,6 +25,21 @@ const SHIFT_TIME: f64 = 0.3;
 /// automatic of the scenario tests).
 const CONVERTER_STALL_RPM_SHARE: f64 = 0.41;
 const CONVERTER_STALL_TORQUE_SHARE: f64 = 0.97;
+/// The converter's lock-up clutch (a later addition to these boxes, from the 1980s) holds this
+/// share of the engine's peak torque, so it holds the engine at full throttle in the top gear and
+/// slips only if asked for more.
+const LOCKUP_CAPACITY_SHARE: f64 = 1.1;
+/// It is applied from this gear up (or the top gear, for a box with fewer), above this share of
+/// the redline at the input shaft, with the pedal under the apply pedal, and let go over the
+/// release pedal below the top gear. These are estimates, not measurements: the point is that it
+/// stays open for a launch and a kickdown, and closed while cruising.
+const LOCKUP_MIN_GEAR: u8 = 3;
+const LOCKUP_MIN_RPM_SHARE: f64 = 0.25;
+const LOCKUP_APPLY_PEDAL: f64 = 0.6;
+const LOCKUP_RELEASE_PEDAL: f64 = 0.8;
+const LOCKUP_APPLY_TIME: f64 = 0.5;
+const LOCKUP_RELEASE_TIME: f64 = 0.15;
+const LOCKUP_SETTLE_TIME: f64 = 1.0;
 /// The speed of the gearbox's input shaft, as shares of the redline, at which it shifts up with
 /// the pedal up and with it flat down. Light-throttle shifts come at about 1500 rpm on a
 /// 6000 rpm engine; full-throttle ones near the redline.
@@ -85,7 +102,8 @@ impl GearboxModel for HydraulicAutomatic {
         let converter = TorqueConverter::from_stall(
             CONVERTER_STALL_TORQUE_SHARE * fitting.peak_torque,
             CONVERTER_STALL_RPM_SHARE * fitting.redline_rpm,
-        )?;
+        )?
+        .with_lockup(LOCKUP_CAPACITY_SHARE * fitting.peak_torque)?;
         let gear = if fitting.speed < -JOIN_STANDSTILL {
             Gear::Reverse
         } else {
@@ -106,7 +124,7 @@ impl GearboxModel for HydraulicAutomatic {
         );
         let gearbox = AutomaticGearbox::new(fitting.ratios.clone(), spec)?.in_gear(gear)?;
         Ok(Built {
-            coupling: Coupling::Converter(converter),
+            coupling: Box::new(converter),
             gearbox: Box::new(gearbox),
             gear,
         })
@@ -210,6 +228,15 @@ fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> Auto
         upshift_load_margin: LOAD_MARGIN,
         min_shift_interval: MIN_SHIFT_INTERVAL,
         shift_time: SHIFT_TIME,
+        lockup: Some(LockupSpec {
+            min_gear: LOCKUP_MIN_GEAR.min(ratios.forward_gears()),
+            min_input_rpm: LOCKUP_MIN_RPM_SHARE * redline_rpm,
+            release_pedal: LOCKUP_RELEASE_PEDAL,
+            apply_pedal: LOCKUP_APPLY_PEDAL,
+            apply_time: LOCKUP_APPLY_TIME,
+            release_time: LOCKUP_RELEASE_TIME,
+            settle_time: LOCKUP_SETTLE_TIME,
+        }),
     }
 }
 
@@ -349,7 +376,9 @@ mod tests {
                 .unwrap()
         };
         let stopped = build(0.0);
-        assert!(matches!(stopped.coupling, Coupling::Converter(_)));
+        // A converter that the gearbox can lock, which no pedal and no direct drive does.
+        assert!(stopped.coupling.lockable() && !stopped.coupling.always_locked());
+        assert_eq!(stopped.coupling.holding_torque(1.0, 0.0), 0.0);
         assert_eq!(stopped.gear, Gear::Forward(1));
         assert_eq!(build(-6.0).gear, Gear::Reverse);
         assert!(matches!(build(30.0).gear, Gear::Forward(g) if g >= 2));

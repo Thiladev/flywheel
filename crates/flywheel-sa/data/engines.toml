@@ -1,6 +1,7 @@
 # Engines, shared by any number of vehicles. Names are fictional. Torque is full-throttle, net,
 # in N·m against rpm (at full boost, for an engine with a turbo). The numbers are indicative of an
-# engine of that size and period.
+# engine of that size and period. The peak torque of most of them was checked against published
+# figures for the real engine they stand in for (see docs/vehicle-data.md).
 
 [[engine]]
 id = "bowtie-jet-396"
@@ -30,7 +31,7 @@ layout = "v"
 redline_rpm = 7500
 idle_rpm = 1000
 inertia = 0.24
-torque_curve = [[1000, 300], [2000, 390], [3000, 450], [4000, 500], [5200, 540], [6000, 520], [6800, 480], [7500, 420]]
+torque_curve = [[1000, 320], [2000, 420], [3000, 485], [4000, 540], [5200, 580], [6000, 560], [6800, 515], [7500, 450]]
 
 [[engine]]
 id = "kummins-59"
@@ -72,7 +73,7 @@ layout = "v"
 redline_rpm = 5600
 idle_rpm = 700
 inertia = 0.25
-torque_curve = [[1000, 270], [2000, 340], [3000, 370], [3600, 375], [4400, 350], [5200, 300], [5600, 265]]
+torque_curve = [[1000, 275], [2000, 350], [3000, 375], [3600, 355], [4400, 310], [5200, 255], [5600, 225]]
 
 [[engine]]
 id = "bowtie-305"
@@ -82,7 +83,7 @@ layout = "v"
 redline_rpm = 5200
 idle_rpm = 700
 inertia = 0.24
-torque_curve = [[1000, 210], [2000, 260], [3000, 285], [3600, 290], [4400, 270], [5000, 235], [5200, 215]]
+torque_curve = [[1000, 255], [2000, 335], [2400, 350], [3200, 340], [4000, 310], [4800, 260], [5200, 225]]
 
 [[engine]]
 id = "tidy-16"
@@ -92,7 +93,7 @@ layout = "inline"
 redline_rpm = 6500
 idle_rpm = 800
 inertia = 0.09
-torque_curve = [[1000, 95], [2000, 125], [3000, 138], [4000, 145], [5000, 140], [6000, 120], [6500, 100]]
+torque_curve = [[1000, 100], [2000, 122], [3000, 132], [4000, 140], [5200, 145], [6000, 141], [6500, 134]]
 
 [[engine]]
 id = "subari-20t"
@@ -176,7 +177,7 @@ layout = "flat"
 redline_rpm = 7200
 idle_rpm = 800
 inertia = 0.16
-torque_curve = [[1000, 210], [2000, 270], [3000, 320], [4250, 370], [5500, 350], [6800, 300], [7200, 270]]
+torque_curve = [[1000, 200], [2000, 255], [3000, 295], [4000, 320], [5000, 330], [6100, 313], [6800, 285], [7200, 255]]
 
 [[engine]]
 id = "bugwagen-16"
