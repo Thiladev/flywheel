@@ -108,6 +108,9 @@ pub enum EngineLayout {
     Inline,
     V,
     Flat,
+    /// A Wankel engine: `cylinders` is then the number of firings per two turns of the output
+    /// shaft (a two-rotor engine fires four times), which is what a sound needs.
+    Rotary,
 }
 
 /// A turbocharger as the data has it: see [`Turbo`] for what the numbers mean. The engine's

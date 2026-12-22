@@ -481,3 +481,460 @@ model = 586
 name = "wayfarer"
 inspired_by = "V-twin cruiser"
 archetype = "cruiser-bike"
+
+# ---- Batch 3: the vehicles of Los Santos ----
+
+[[vehicle]]
+model = 602
+name = "alpha"
+inspired_by = "V8 sports coupe"
+archetype = "american-coupe"
+
+[[vehicle]]
+model = 541
+name = "bullet"
+inspired_by = "2000s supercharged V8 supercar"
+archetype = "supercar"
+engine = "bowtie-54sc"
+[vehicle.gearbox]
+forward = [2.97, 1.78, 1.30, 1.00, 0.74, 0.50]
+reverse = 3.28
+final_drive = 3.6
+
+[[vehicle]]
+model = 506
+name = "super gt"
+inspired_by = "V12 grand tourer"
+archetype = "supercar"
+engine = "lampone-57"
+[vehicle.gearbox]
+forward = [2.50, 1.68, 1.24, 0.98, 0.80]
+reverse = 2.70
+
+[[vehicle]]
+model = 533
+name = "feltzer"
+inspired_by = "60s-70s V8 roadster"
+archetype = "american-coupe"
+engine = "bowtie-305"
+
+[[vehicle]]
+model = 534
+name = "remington"
+inspired_by = "70s American V8 coupe"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 535
+name = "slamvan"
+inspired_by = "full-size V8 van, lowrider"
+archetype = "van-v8"
+
+[[vehicle]]
+model = 561
+name = "stratum"
+inspired_by = "mid-size station wagon"
+archetype = "family-sedan"
+
+[[vehicle]]
+model = 566
+name = "tahoma"
+inspired_by = "70s American lowrider coupe"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 491
+name = "virgo"
+inspired_by = "70s American luxury sedan"
+archetype = "american-sedan"
+engine = "bowtie-350"
+
+[[vehicle]]
+model = 545
+name = "hustler"
+inspired_by = "American lowrider coupe"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 517
+name = "majestic"
+inspired_by = "compact sedan"
+archetype = "compact-hatch"
+
+[[vehicle]]
+model = 474
+name = "hermes"
+inspired_by = "60s American lowrider coupe"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 554
+name = "yosemite"
+inspired_by = "V6 pickup truck"
+archetype = "pickup-v6"
+
+[[vehicle]]
+model = 555
+name = "windsor"
+inspired_by = "luxury V8 convertible"
+archetype = "american-coupe"
+engine = "bowtie-305"
+
+[[vehicle]]
+model = 558
+name = "uranus"
+inspired_by = "90s twin-turbo rotary sports coupe"
+archetype = "rotary-coupe"
+engine = "rotor-13tt"
+
+[[vehicle]]
+model = 477
+name = "zr350"
+inspired_by = "2000s rotary sports coupe"
+archetype = "rotary-coupe"
+
+[[vehicle]]
+model = 579
+name = "huntley"
+inspired_by = "luxury V8 SUV"
+archetype = "suv-4wd"
+
+[[vehicle]]
+model = 504
+name = "bloodring banger"
+inspired_by = "old stock car"
+archetype = "american-coupe"
+
+[[vehicle]]
+model = 494
+name = "hotring"
+inspired_by = "stock-car racer"
+archetype = "stock-racer"
+
+[[vehicle]]
+model = 502
+name = "hotring a"
+inspired_by = "stock-car racer"
+archetype = "stock-racer"
+
+[[vehicle]]
+model = 503
+name = "hotring b"
+inspired_by = "stock-car racer"
+archetype = "stock-racer"
+
+[[vehicle]]
+model = 500
+name = "mesa"
+inspired_by = "compact 4x4 SUV"
+archetype = "suv-4wd"
+engine = "bulick-3800"
+
+[[vehicle]]
+model = 505
+name = "rancher lure"
+inspired_by = "V8 SUV"
+archetype = "suv-4wd"
+
+[[vehicle]]
+model = 424
+name = "bf injection"
+inspired_by = "VW-based dune buggy"
+archetype = "buggy"
+
+[[vehicle]]
+model = 568
+name = "bandito"
+inspired_by = "dune buggy"
+archetype = "buggy"
+
+[[vehicle]]
+model = 604
+name = "glendale damaged"
+inspired_by = "80s American sedan, wrecked"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 420
+name = "taxi"
+inspired_by = "American sedan taxi"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 438
+name = "cabbie"
+inspired_by = "American sedan taxi"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 409
+name = "stretch"
+inspired_by = "stretch limousine"
+archetype = "american-sedan"
+engine = "bowtie-350"
+
+[[vehicle]]
+model = 442
+name = "romero"
+inspired_by = "hearse"
+archetype = "american-sedan"
+engine = "bowtie-350"
+
+[[vehicle]]
+model = 596
+name = "police ls"
+inspired_by = "police interceptor sedan"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 597
+name = "police sf"
+inspired_by = "police interceptor sedan"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 598
+name = "police lv"
+inspired_by = "police interceptor sedan"
+archetype = "american-sedan"
+
+[[vehicle]]
+model = 599
+name = "police ranger"
+inspired_by = "police SUV"
+archetype = "suv-4wd"
+
+[[vehicle]]
+model = 490
+name = "fbi rancher"
+inspired_by = "SUV"
+archetype = "suv-4wd"
+
+[[vehicle]]
+model = 416
+name = "ambulance"
+inspired_by = "ambulance van"
+archetype = "van-v8"
+engine = "bowtie-350"
+
+[[vehicle]]
+model = 427
+name = "enforcer"
+inspired_by = "armoured SWAT truck"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 428
+name = "securicar"
+inspired_by = "armoured van"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 528
+name = "fbi truck"
+inspired_by = "armoured truck"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 601
+name = "swat van"
+inspired_by = "armoured SWAT van"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 407
+name = "fire truck"
+inspired_by = "fire engine"
+archetype = "heavy-truck"
+
+[[vehicle]]
+model = 544
+name = "fire truck ladder"
+inspired_by = "fire engine"
+archetype = "heavy-truck"
+
+[[vehicle]]
+model = 482
+name = "burrito"
+inspired_by = "full-size V8 van"
+archetype = "van-v8"
+
+[[vehicle]]
+model = 440
+name = "rumpo"
+inspired_by = "cargo van"
+archetype = "van-v8"
+engine = "bulick-3800"
+
+[[vehicle]]
+model = 413
+name = "pony"
+inspired_by = "cargo van"
+archetype = "van-v8"
+engine = "bulick-3800"
+
+[[vehicle]]
+model = 459
+name = "topfun"
+inspired_by = "work van"
+archetype = "van-v8"
+engine = "bulick-3800"
+
+[[vehicle]]
+model = 582
+name = "newsvan"
+inspired_by = "news van"
+archetype = "van-v8"
+engine = "bulick-3800"
+
+[[vehicle]]
+model = 552
+name = "utility van"
+inspired_by = "utility van"
+archetype = "van-v8"
+engine = "bulick-3800"
+
+[[vehicle]]
+model = 418
+name = "moonbeam"
+inspired_by = "family van"
+archetype = "van-v8"
+engine = "bulick-3800"
+
+[[vehicle]]
+model = 423
+name = "mr whoopee"
+inspired_by = "ice cream van"
+archetype = "van-v8"
+
+[[vehicle]]
+model = 508
+name = "journey"
+inspired_by = "motorhome"
+archetype = "van-v8"
+engine = "bowtie-jet-396"
+
+[[vehicle]]
+model = 414
+name = "mule"
+inspired_by = "delivery truck"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 499
+name = "benson"
+inspired_by = "box truck"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 456
+name = "yankee"
+inspired_by = "box truck"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 498
+name = "boxville"
+inspired_by = "step van"
+archetype = "medium-truck"
+engine = "kummins-59"
+
+[[vehicle]]
+model = 609
+name = "boxville black"
+inspired_by = "step van"
+archetype = "medium-truck"
+engine = "kummins-59"
+
+[[vehicle]]
+model = 588
+name = "hotdog"
+inspired_by = "hot dog van"
+archetype = "medium-truck"
+engine = "kummins-59"
+
+[[vehicle]]
+model = 408
+name = "trashmaster"
+inspired_by = "garbage truck"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 455
+name = "flatbed"
+inspired_by = "flatbed truck"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 578
+name = "dft-30"
+inspired_by = "flatbed truck"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 524
+name = "cement truck"
+inspired_by = "concrete mixer"
+archetype = "medium-truck"
+
+[[vehicle]]
+model = 525
+name = "towtruck"
+inspired_by = "tow truck"
+archetype = "pickup-diesel"
+engine = "kummins-59"
+[vehicle.gearbox]
+forward = [5.61, 3.04, 1.67, 1.00, 0.75]
+reverse = 5.63
+
+[[vehicle]]
+model = 605
+name = "sadler damaged"
+inspired_by = "diesel pickup, wrecked"
+archetype = "pickup-diesel"
+engine = "kummins-59"
+[vehicle.gearbox]
+forward = [5.61, 3.04, 1.67, 1.00, 0.75]
+reverse = 5.63
+
+[[vehicle]]
+model = 443
+name = "packer"
+inspired_by = "car transporter"
+archetype = "heavy-truck"
+
+[[vehicle]]
+model = 403
+name = "linerunner"
+inspired_by = "semi tractor"
+archetype = "heavy-truck"
+
+[[vehicle]]
+model = 514
+name = "tanker"
+inspired_by = "semi tractor"
+archetype = "heavy-truck"
+
+[[vehicle]]
+model = 515
+name = "roadtrain"
+inspired_by = "semi tractor"
+archetype = "heavy-truck"
+
+[[vehicle]]
+model = 437
+name = "coach"
+inspired_by = "touring coach"
+archetype = "heavy-truck"
+
+[[vehicle]]
+model = 462
+name = "faggio"
+inspired_by = "50 cc scooter"
+archetype = "scooter"
+
+[[vehicle]]
+model = 448
+name = "pizzaboy"
+inspired_by = "50 cc delivery scooter"
+archetype = "scooter"

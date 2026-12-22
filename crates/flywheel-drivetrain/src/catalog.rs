@@ -8,7 +8,7 @@
 //! id = "rocketeer-455"
 //! name = "Rocketeer 455 V8"
 //! cylinders = 8
-//! layout = "v"                     # "inline", "v" or "flat"
+//! layout = "v"                     # "inline", "v", "flat" or "rotary"
 //! redline_rpm = 5200
 //! idle_rpm = 750
 //! inertia = 0.28                   # kg·m²
@@ -61,6 +61,7 @@ enum LayoutEntry {
     Inline,
     V,
     Flat,
+    Rotary,
 }
 
 impl From<LayoutEntry> for EngineLayout {
@@ -69,6 +70,7 @@ impl From<LayoutEntry> for EngineLayout {
             LayoutEntry::Inline => Self::Inline,
             LayoutEntry::V => Self::V,
             LayoutEntry::Flat => Self::Flat,
+            LayoutEntry::Rotary => Self::Rotary,
         }
     }
 }

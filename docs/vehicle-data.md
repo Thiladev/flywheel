@@ -69,13 +69,18 @@ locks in the upper gears), so it is for comparing entries, not a measure of the 
 ## What the entries are modelled on
 
 The names in the files are fictional. The figures are indicative net torque curves for an engine
-of that kind. The peak torque of 21 of the 22 engines was checked against published figures for the
+of that kind. The peak torque of 24 of the 28 engines was checked against published figures for the
 real engine each stands in for (spec sites and wikis, not manufacturer sheets, and ratings differ by
 market and by gross or net): most were within about 10 %, and five were corrected: the Lampone 5.7
 (580 Nm @ 5200), the Porsh 3.6 (330 Nm @ 5000), the Bow-Tie 305 (350 Nm @ 2400, fuel-injected era),
 the Bow-Tie 350 (peak 375 Nm moved to 3000 and the top end cut to the 1970s net rating of about
 190 hp; a restore to about 215 hp was tried and reverted, since only the 190 hp figure has a
-source and slower than stock is wanted) and the Tidy 1.6 (peak moved to 5200). Not checked: the Honka 400 single (no source found) and
+source and slower than stock is wanted) and the Tidy 1.6 (peak moved to 5200). The Navistan DT466 was moved from a low rating (870 Nm) to the
+top published one (about 860 lb-ft at 1300 rpm and 300 hp at 2200 rpm). Batch 3 engines checked
+against a published figure: the Kummins 15 (about 2240 Nm at 1200), the Bow-Tie 5.4 supercharged
+(about 680 Nm at 3750 to 4500) and the Rotor 1.3 (216 Nm at 5500, 9000 rpm redline); the scooter's
+3.8 Nm at 8000 is a typical 50 cc figure, not a checked one. Not checked: the Bow-Tie race 358 (an
+estimate), the Rotor 1.3 twin-turbo (294 Nm from memory), the Honka 400 single (no source found) and
 the Suzook 900 (no clear real engine; about 13 % above a 1993 CBR900RR). The Subari 2.0 turbo's
 350 Nm sits between a US WRX (294 Nm) and a JDM STI (373 to 422 Nm). Only the peak and the
 position of the peak were compared; the shape of each curve around it is still an estimate. The real-world pairings of the game's
@@ -97,3 +102,21 @@ The first six, with a source in mind:
 Batch 2 adds about 60 more by archetype: American sedans and coupes (small-block V8s), family
 sedans (a 3.8 L V6), compact hatchbacks (a 1.6 L four), turbo sport coupes (a 2.0 L turbo flat-four,
 a twin-turbo six for the Elegy), four supercars, 4x4s and diesel pickups, and seven bikes.
+
+Batch 3 fills in what a player meets in Los Santos, 70 more entries (138 of the 160 in all): the rest
+of the sedans, sports cars and 4x4s, taxis, the limousine, the hearse, the police cars and the
+other emergency vehicles, vans, step vans, box and flatbed trucks, the coach, the trucks that are
+road trains (the tanker, the Linerunner, the Roadtrain) and the two scooters. New engines: a heavy
+15 L diesel, a supercharged V8, a stock-car V8, a 1.3 L rotary (and a twin-turbo one), and a 50 cc
+scooter. New archetypes: van, V6 pickup, medium truck, heavy truck, rotary coupe, stock racer, buggy
+and scooter.
+
+Left without an entry (22): the quad, the karts, the mowers, the farm, airport and construction
+vehicles, the military vehicles, the monster trucks, the dune rider, the RC vehicles, the caddy and
+the bicycles.
+
+A vehicle with a top speed near 100 km/h in the stock game (the heavier trucks and vans) reports a
+long or "never" 0 to 100 in the table. The drag is set so that the top speed is a ceiling at the
+stock one, so a truck whose authored engine is weaker than the stock handling asks for creeps up
+to that ceiling and takes long to cover its last few km/h. The scooters top out at 76 km/h, which
+is a real 50 cc figure.

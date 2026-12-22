@@ -51,7 +51,7 @@ layout = "inline"
 redline_rpm = 2800
 idle_rpm = 650
 inertia = 0.9
-torque_curve = [[800, 500], [1200, 800], [1400, 870], [1800, 820], [2200, 720], [2600, 600], [2900, 450]]
+torque_curve = [[800, 600], [1000, 950], [1300, 1166], [1700, 1090], [2200, 972], [2500, 800], [2800, 560], [2900, 450]]
 
 [[engine]]
 id = "honka-1100"
@@ -248,3 +248,80 @@ redline_rpm = 5600
 idle_rpm = 900
 inertia = 0.35
 torque_curve = [[1000, 80], [2000, 98], [3000, 105], [4000, 100], [5000, 85], [5600, 70]]
+
+# ---- Batch 3: what Los Santos needed that the first batches did not have ----
+
+[[engine]]
+id = "kummins-15"
+name = "Kummins 15.0 Turbodiesel I6"
+cylinders = 6
+layout = "inline"
+redline_rpm = 2100
+idle_rpm = 600
+inertia = 2.2
+# a 15 L heavy-truck diesel: about 2240 N·m (1650 lb-ft) at 1200 rpm, governed at 1800 to 2100
+torque_curve = [[600, 900], [1000, 1900], [1200, 2200], [1500, 2150], [1800, 1850], [2100, 1400]]
+
+[[engine]]
+id = "bowtie-54sc"
+name = "Bow-Tie 5.4 Supercharged V8"
+cylinders = 8
+layout = "v"
+redline_rpm = 6500
+idle_rpm = 750
+inertia = 0.28
+# a 5.4 L supercharged V8 of the 2000s: 678 N·m (500 lb-ft) at 3750 to 4500 rpm
+torque_curve = [[1000, 400], [2000, 520], [3000, 640], [4000, 678], [4500, 678], [5500, 630], [6500, 540]]
+
+[[engine]]
+id = "bowtie-race-358"
+name = "Bow-Tie Racing 358 V8"
+cylinders = 8
+layout = "v"
+redline_rpm = 9000
+idle_rpm = 1200
+inertia = 0.2
+# a stock-car racing V8 (estimate, no source): about 600 N·m at 7000 rpm
+torque_curve = [[3000, 430], [4500, 520], [6000, 585], [7000, 600], [8000, 575], [9000, 500]]
+
+[[engine]]
+id = "rotor-13"
+name = "Rotor 1.3 Twin-Rotor"
+cylinders = 4 # firings per two turns of a two-rotor engine; the sound reads this
+layout = "rotary"
+redline_rpm = 9000
+idle_rpm = 850
+inertia = 0.08
+# a 1.3 L naturally aspirated two-rotor engine of the 2000s: 216 N·m (159 lb-ft) at 5500 rpm
+torque_curve = [[1000, 150], [2000, 170], [3000, 185], [4000, 200], [5500, 216], [7000, 195], [8000, 175], [9000, 145]]
+
+[[engine]]
+id = "rotor-13tt"
+name = "Rotor 1.3 Twin-Turbo Twin-Rotor"
+cylinders = 4 # firings per two turns of a two-rotor engine; the sound reads this
+layout = "rotary"
+redline_rpm = 8000
+idle_rpm = 800
+inertia = 0.1
+# a 1.3 L sequential twin-turbo two-rotor engine of the 90s: about 294 N·m at 5000 rpm (from
+# memory, not checked)
+torque_curve = [[1000, 130], [2000, 190], [3000, 260], [4000, 290], [5000, 294], [6500, 260], [8000, 215]]
+[engine.turbo]
+# sequential twin turbos: a small one for the low revs, a lag in between
+unboosted_curve = [[1000, 120], [2000, 150], [3000, 170], [4000, 185], [5000, 190], [6500, 170], [8000, 140]]
+boost_rpm = [2500, 4500]
+spool_time = 0.6
+release_time = 0.4
+vent_time = 0.12
+boost_load = [0.1, 0.5]
+
+[[engine]]
+id = "scooter-50"
+name = "Scooter 50 Single"
+cylinders = 1
+layout = "inline"
+redline_rpm = 9500
+idle_rpm = 1800
+inertia = 0.004
+# a 50 cc four-stroke scooter: about 3.8 N·m at 8000 rpm
+torque_curve = [[2500, 2.4], [4000, 3.1], [6000, 3.5], [8000, 3.8], [9500, 3.2]]

@@ -117,3 +117,80 @@ mass = 400
 forward = [3.38, 2.22, 1.57, 1.24, 1.00]
 reverse = 3.8
 final_drive = 3.3
+
+# ---- Batch 3 ----
+
+[[archetype]]
+id = "van-v8"
+engine = "bowtie-305"
+wheel_radius = 0.36
+[archetype.gearbox]
+forward = [2.74, 1.57, 1.00, 0.70]
+reverse = 2.07
+final_drive = 3.73
+
+[[archetype]]
+id = "pickup-v6"
+engine = "bulick-3800"
+wheel_radius = 0.36
+[archetype.gearbox]
+forward = [2.92, 1.57, 1.00, 0.70]
+reverse = 2.38
+final_drive = 3.73
+
+[[archetype]]
+id = "medium-truck"
+engine = "navistan-dt466"
+wheel_radius = 0.46
+[archetype.gearbox]
+forward = [3.49, 1.86, 1.41, 1.00, 0.75, 0.65]
+reverse = 4.80
+final_drive = 4.56
+
+[[archetype]]
+id = "heavy-truck"
+engine = "kummins-15"
+wheel_radius = 0.52
+[archetype.gearbox]
+forward = [6.6, 3.85, 2.4, 1.55, 1.0, 0.75]
+reverse = 6.0
+final_drive = 3.9
+
+[[archetype]]
+id = "rotary-coupe"
+engine = "rotor-13"
+wheel_radius = 0.33
+[archetype.gearbox]
+forward = [3.76, 2.27, 1.65, 1.19, 1.00, 0.80]
+reverse = 3.5
+final_drive = 4.44
+
+[[archetype]]
+id = "stock-racer"
+engine = "bowtie-race-358"
+wheel_radius = 0.35
+[archetype.gearbox]
+forward = [2.20, 1.64, 1.28, 1.00]
+reverse = 2.2
+final_drive = 4.0
+
+[[archetype]]
+id = "buggy"
+engine = "bugwagen-16"
+wheel_radius = 0.36
+[archetype.gearbox]
+forward = [3.80, 2.06, 1.26, 0.93]
+reverse = 3.61
+final_drive = 4.86
+
+# a scooter has a belt drive in real life; three ratios stand in for it. The mass is the scooter
+# and its rider.
+[[archetype]]
+id = "scooter"
+engine = "scooter-50"
+wheel_radius = 0.21
+mass = 165
+[archetype.gearbox]
+forward = [3.2, 1.9, 1.1]
+reverse = 3.2
+final_drive = 9.0
