@@ -11,6 +11,10 @@ fn mix(a: Vector, x: f32, b: Vector, y: f32) -> Vector {
     core::array::from_fn(|i| a[i] * x + b[i] * y)
 }
 
+/// How far ahead the raised camera keeps looking at the same point, m: it tips down so that
+/// what was there stays put, and the car drops lower on the screen.
+const LOOK_AHEAD: f32 = 15.0;
+
 /// `v` turned by `angle` radians about `axis` (of length 1).
 fn turn(v: Vector, axis: Vector, angle: f32) -> Vector {
     let (sin, cos) = angle.sin_cos();
@@ -49,15 +53,17 @@ impl Pose {
     /// This placement moved by `nudge`, for a car at `car` heading along `heading` (of length 1).
     #[must_use]
     pub fn nudged(self, car: Vector, heading: Vector, nudge: &Nudge) -> Self {
-        // Left behind the car, whichever way the camera looks.
-        let position = mix(self.position, 1.0, heading, -nudge.back as f32);
+        // Left behind the car, whichever way the camera looks, and raised.
+        let mut position = mix(self.position, 1.0, heading, -nudge.back as f32);
+        position[2] += nudge.lift as f32;
 
         // The nod is the body's: a view looking backwards tips the other way, one looking
         // sideways not at all.
         let flat = self.forward[0].hypot(self.forward[1]).max(1e-6);
         let ahead = [self.forward[0] / flat, self.forward[1] / flat, 0.0];
         let nod = nudge.nod as f32 * dot(ahead, heading).clamp(-1.0, 1.0);
-        let (sin, cos) = nod.sin_cos();
+        let pitch = nod + (nudge.lift as f32).atan2(LOOK_AHEAD);
+        let (sin, cos) = pitch.sin_cos();
         let nodded = Self {
             right: self.right,
             forward: mix(self.forward, cos, self.up, -sin),
@@ -132,6 +138,22 @@ mod tests {
             ..LEVEL
         };
         assert!(backwards.nudged(CAR, NORTH, &nudge).forward[2] > 0.09);
+    }
+
+    #[test]
+    fn a_raised_camera_looks_down_at_the_same_point_ahead() {
+        let nudge = Nudge {
+            lift: 1.2,
+            ..Nudge::default()
+        };
+        for forward in [[0.0, 1.0, 0.0], [0.0, -1.0, 0.0]] {
+            let level = Pose { forward, ..LEVEL };
+            let raised = level.nudged(CAR, NORTH, &nudge);
+            assert_eq!(raised.position[2], 31.2);
+            // Down both ahead and behind, to what was 15 m away.
+            let at = mix(raised.position, 1.0, raised.forward, 15.0);
+            assert!((at[2] - 30.0).abs() < 0.1, "{at:?}");
+        }
     }
 
     #[test]

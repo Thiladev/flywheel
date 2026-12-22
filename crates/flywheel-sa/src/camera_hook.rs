@@ -74,14 +74,14 @@ unsafe extern "fastcall" fn process_detour(camera: usize, edx: usize) {
 
 fn nudge(game: GameCamera, state: &mut State) {
     let mode = game.mode();
-    let scene =
-        hooks::camera_scene().filter(|scene| scene.settings.strength > 0.0 && !api::widescreen());
+    let scene = hooks::camera_scene().filter(|scene| scene.settings.moves() && !api::widescreen());
     let Some((scene, view)) = scene.zip(View::of_mode(mode)) else {
         state.motion.reset();
         return;
     };
     if state.mode != mode {
         state.mode = mode;
+        state.motion.reset();
         tracing::info!("camera: {view:?} view (mode {mode})");
     }
     // SAFETY: the scene's car is the player's live vehicle.

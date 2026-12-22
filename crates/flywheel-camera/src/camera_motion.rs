@@ -6,10 +6,14 @@ use crate::{CameraTuning, Cues, Nudge, noise::jitter, spring::Spring};
 const MOST_ACCELERATION: f64 = 15.0;
 /// How quickly the felt acceleration follows the measured one, s. Smooths out bumps.
 const FEEL_TIME: f64 = 0.07;
+/// The body gets used to a steady push: how quickly, s, and the share of it that stays. The
+/// rest is felt only while the acceleration changes.
+const SETTLE_TIME: f64 = 1.2;
+const HOLD: f64 = 0.4;
 /// A frame longer than this is a pause or a load, not motion.
 const LONGEST_FRAME: f64 = 0.25;
 /// Metres of camera travel for each m/s2, and how far forward and back it may go.
-const BACK_PER_ACCELERATION: f64 = 0.12;
+const BACK_PER_ACCELERATION: f64 = 0.135;
 const BACK_LIMITS: (f64, f64) = (-0.7, 0.9);
 /// Radians of dip for each m/s2 of braking, and the most up and down.
 const NOD_PER_ACCELERATION: f64 = 0.0028;
@@ -24,6 +28,8 @@ const TREMBLE: (f64, f64) = (17.0, 55.0);
 const PUNCH: (f64, f64) = (0.2, 6.0);
 /// How quickly the field of view moves, s.
 const WIDEN_TIME: f64 = 0.25;
+/// How quickly the camera rises to its height, s, so that it does not jump on getting in.
+const LIFT_TIME: f64 = 0.35;
 /// How quickly the shake of a stall or a start dies out, s.
 const JOLT_TIME: f64 = 0.18;
 /// The tremble on the limiter, and at a stall, against that at full speed.
@@ -37,11 +43,14 @@ const TREMOR_YAW: f64 = 0.0009;
 #[derive(Clone, Debug)]
 pub struct CameraMotion {
     last: Option<(f64, Cues)>,
-    /// The acceleration the body feels, m/s2.
+    /// The measured acceleration without its bumps, m/s2.
     felt: f64,
+    /// The acceleration the body has got used to, m/s2.
+    usual: f64,
     back: Spring,
     nod: Spring,
     fov: f64,
+    lift: f64,
     jolt: f64,
     clock: f64,
     nudge: Nudge,
@@ -52,9 +61,11 @@ impl Default for CameraMotion {
         Self {
             last: None,
             felt: 0.0,
+            usual: 0.0,
             back: Spring::new(9.0, 0.55),
             nod: Spring::new(13.0, 0.45),
             fov: 0.0,
+            lift: 0.0,
             jolt: 0.0,
             clock: 0.0,
             nudge: Nudge::default(),
@@ -96,20 +107,24 @@ impl CameraMotion {
 
         let measured = ((speed - last_speed) / dt).clamp(-MOST_ACCELERATION, MOST_ACCELERATION);
         self.felt += (measured - self.felt) * (1.0 - (-dt / FEEL_TIME).exp());
+        self.usual += (self.felt - self.usual) * (1.0 - (-dt / SETTLE_TIME).exp());
+        let push =
+            (self.felt - (1.0 - HOLD) * self.usual).clamp(self.felt.min(0.0), self.felt.max(0.0));
         self.jolt *= (-dt / JOLT_TIME).exp();
         self.feel_events(last, cues, speed);
 
         let back = self.back.advance(
-            (self.felt * BACK_PER_ACCELERATION).clamp(BACK_LIMITS.0, BACK_LIMITS.1),
+            (push * BACK_PER_ACCELERATION).clamp(BACK_LIMITS.0, BACK_LIMITS.1),
             dt,
         );
         let nod = self.nod.advance(
-            (-self.felt * NOD_PER_ACCELERATION).clamp(NOD_LIMITS.0, NOD_LIMITS.1),
+            (-push * NOD_PER_ACCELERATION).clamp(NOD_LIMITS.0, NOD_LIMITS.1),
             dt,
         );
         let widen = rise(speed.abs(), WIDEN) + PUNCH.0 * (self.felt / PUNCH.1).clamp(0.0, 1.0);
         self.fov += (widen - self.fov) * (1.0 - (-dt / WIDEN_TIME).exp());
 
+        self.lift += (tuning.height - self.lift) * (1.0 - (-dt / LIFT_TIME).exp());
         let limiter = if cues.limiter { LIMITER_TREMBLE } else { 0.0 };
         let tremble = ramp(speed.abs(), TREMBLE) + JOLT_TREMBLE * self.jolt + limiter;
         let tremble = tremble * tuning.shake;
@@ -118,6 +133,7 @@ impl CameraMotion {
             nod: nod * tuning.motion,
             tremor_pitch: TREMOR_PITCH * tremble * jitter(self.clock, 1),
             tremor_yaw: TREMOR_YAW * tremble * jitter(self.clock, 2),
+            lift: self.lift,
             fov: self.fov * tuning.fov,
         };
         self.nudge

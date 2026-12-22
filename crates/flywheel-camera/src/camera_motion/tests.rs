@@ -4,6 +4,7 @@ const TUNING: CameraTuning = CameraTuning {
     motion: 1.0,
     shake: 1.0,
     fov: 18.0,
+    height: 0.0,
 };
 
 fn cues(gear: u8) -> Cues {
@@ -67,12 +68,29 @@ fn it_trembles_finely_at_speed_and_not_in_town() {
 }
 
 #[test]
-fn a_launch_leaves_the_camera_behind_and_it_settles() {
+fn the_camera_rises_gently_to_its_height() {
+    let high = CameraTuning {
+        height: 1.2,
+        ..TUNING
+    };
+    let mut motion = CameraMotion::default();
+    let mut frame = || motion.advance(0.0, cues(1), 1.0 / 60.0, &high).lift;
+    let first = frame();
+    assert!(first > 0.0 && first < 0.1, "{first}");
+    let settled = (0..180).map(|_| frame()).last().unwrap();
+    assert!((settled - 1.2).abs() < 0.001, "{settled}");
+}
+
+#[test]
+fn a_launch_leaves_the_camera_behind_then_eases_to_part_of_it() {
     let mut motion = CameraMotion::default();
     drive(&mut motion, 0.0, 0.0, 0.5, 60.0);
-    let (speed, launch) = drive(&mut motion, 0.0, 5.0, 1.5, 60.0);
-    assert!((0.45..0.75).contains(&launch.back), "{}", launch.back);
-    assert!(launch.nod < -0.008, "{}", launch.nod);
+    let (speed, onset) = drive(&mut motion, 0.0, 5.0, 0.4, 60.0);
+    assert!((0.4..0.7).contains(&onset.back), "{}", onset.back);
+    assert!(onset.nod < -0.008, "{}", onset.nod);
+    // Still pulling: it stays behind, by much less.
+    let (speed, held) = drive(&mut motion, speed, 5.0, 4.6, 60.0);
+    assert!((0.23..0.36).contains(&held.back), "{}", held.back);
     let (_, settled) = drive(&mut motion, speed, 0.0, 2.0, 60.0);
     assert!(settled.back.abs() < 0.02, "{}", settled.back);
     assert!(settled.nod.abs() < 0.001, "{}", settled.nod);
@@ -82,9 +100,29 @@ fn a_launch_leaves_the_camera_behind_and_it_settles() {
 fn braking_brings_the_camera_forward_and_dips_it() {
     let mut motion = CameraMotion::default();
     drive(&mut motion, 30.0, 0.0, 0.5, 60.0);
-    let (_, nudge) = drive(&mut motion, 30.0, -8.0, 1.0, 60.0);
+    let (_, nudge) = drive(&mut motion, 30.0, -8.0, 0.5, 60.0);
     assert!(nudge.back < -0.5, "{}", nudge.back);
     assert!(nudge.nod > 0.015, "{}", nudge.nod);
+}
+
+#[test]
+fn it_never_swings_against_what_the_car_does() {
+    let mut motion = CameraMotion::default();
+    drive(&mut motion, 0.0, 0.0, 0.5, 60.0);
+    let (speed, _) = drive(&mut motion, 0.0, 5.0, 4.0, 60.0);
+    // Lifting brings it back, and no further than the spring's own give.
+    let (speed, _) = (0..120).fold((speed, 0.0), |_, _| {
+        let nudge = motion.advance(speed, cues(2), 1.0 / 60.0, &TUNING);
+        assert!(nudge.back > -0.05, "{}", nudge.back);
+        (speed, nudge.back)
+    });
+    // Braking hard to a stop does not throw it backwards.
+    let (mut speed, _) = drive(&mut motion, speed, -8.0, speed / 8.0, 60.0);
+    speed = speed.max(0.0);
+    for _ in 0..180 {
+        let nudge = motion.advance(speed, cues(2), 1.0 / 60.0, &TUNING);
+        assert!(nudge.back < 0.12, "{}", nudge.back);
+    }
 }
 
 #[test]
@@ -159,6 +197,7 @@ fn a_pause_holds_the_camera_and_zero_strength_leaves_it_alone() {
         motion: 0.0,
         shake: 0.0,
         fov: 0.0,
+        height: 0.0,
     };
     let still = motion.advance(30.0, cues(3), 1.0 / 60.0, &off);
     assert_eq!(still.back, 0.0);

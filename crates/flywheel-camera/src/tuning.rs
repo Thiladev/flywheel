@@ -7,4 +7,6 @@ pub struct CameraTuning {
     pub shake: f64,
     /// Degrees the field of view widens by at full speed.
     pub fov: f64,
+    /// Metres the camera sits above where the game put it.
+    pub height: f64,
 }

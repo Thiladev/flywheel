@@ -10,6 +10,8 @@ pub struct Nudge {
     /// still on the screen and the world around it shakes.
     pub tremor_pitch: f64,
     pub tremor_yaw: f64,
+    /// Metres the camera is raised.
+    pub lift: f64,
     /// Degrees added to the field of view.
     pub fov: f64,
 }

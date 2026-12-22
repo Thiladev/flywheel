@@ -349,8 +349,11 @@ text = false
 
 [camera]
 # The camera drops back when the car pulls, dips under braking and nods at a shift; at speed its
-# view widens and the world trembles a little. 0 leaves the game's camera exactly as it is.
+# view widens and the world trembles a little. 0 turns all of that off.
 strength = 1.0
+# Metres the chase views sit higher than the game's, to see over the car, from 0 to 3.
+# With this and strength at 0, the game's camera is left exactly as it is.
+height = 0.6
 # The share of it in the chase views and in the bumper view. Cinematic views are never touched.
 chase = 1.0
 bumper = 0.35

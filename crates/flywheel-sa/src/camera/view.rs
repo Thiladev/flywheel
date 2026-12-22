@@ -28,15 +28,17 @@ impl View {
     /// How strongly it moves. The field of view widens the same in every view.
     #[must_use]
     pub fn tuning(self, settings: &CameraSettings) -> CameraTuning {
-        let share = settings.strength
-            * match self {
-                Self::Chase => settings.chase,
-                Self::Bumper => settings.bumper,
-            };
+        // The bumper view stays on the bumper.
+        let (share, height) = match self {
+            Self::Chase => (settings.chase, settings.height),
+            Self::Bumper => (settings.bumper, 0.0),
+        };
+        let share = settings.strength * share;
         CameraTuning {
             motion: share,
             shake: share * settings.shake,
             fov: settings.strength * settings.fov,
+            height,
         }
     }
 }
@@ -62,5 +64,13 @@ mod tests {
         let bumper = View::Bumper.tuning(&settings);
         assert!(bumper.motion < chase.motion);
         assert_eq!(bumper.fov, chase.fov);
+        // Only the chase views are raised, with or without the motion.
+        assert_eq!(bumper.height, 0.0);
+        let still = CameraSettings {
+            strength: 0.0,
+            ..settings
+        };
+        assert_eq!(View::Chase.tuning(&still).height, settings.height);
+        assert!(still.moves());
     }
 }

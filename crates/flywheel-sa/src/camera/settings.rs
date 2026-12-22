@@ -1,10 +1,11 @@
 const STRENGTH: (f64, f64) = (0.0, 3.0);
 const FOV: (f64, f64) = (0.0, 40.0);
+const HEIGHT: (f64, f64) = (0.0, 3.0);
 
 /// The `[camera]` section of `FlywheelSA.toml`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraSettings {
-    /// Scales everything. 0 leaves the game's camera exactly as it is.
+    /// Scales the motion and the widening. 0 turns them off.
     pub strength: f64,
     /// The share of it in the chase views and in the bumper view.
     pub chase: f64,
@@ -13,6 +14,8 @@ pub struct CameraSettings {
     pub fov: f64,
     /// The tremble at speed, at a stall, a start and on the limiter.
     pub shake: f64,
+    /// Metres the chase views sit above the game's, whatever the strength.
+    pub height: f64,
 }
 
 impl Default for CameraSettings {
@@ -23,11 +26,19 @@ impl Default for CameraSettings {
             bumper: 0.35,
             fov: 18.0,
             shake: 1.0,
+            height: 0.6,
         }
     }
 }
 
 impl CameraSettings {
+    /// Whether anything is asked of the camera at all. If not, the game's is left exactly as it
+    /// is.
+    #[must_use]
+    pub fn moves(&self) -> bool {
+        self.strength > 0.0 || self.height > 0.0
+    }
+
     /// Reads the `[camera]` section of the settings file. Whatever it does not say keeps its
     /// default; what cannot be understood is described in the second result. A file that is not
     /// valid TOML gives the defaults (whoever reads the rest of it says so).
@@ -52,6 +63,7 @@ impl CameraSettings {
                 "bumper" => (&mut settings.bumper, STRENGTH),
                 "fov" => (&mut settings.fov, FOV),
                 "shake" => (&mut settings.shake, STRENGTH),
+                "height" => (&mut settings.height, HEIGHT),
                 _ => {
                     warnings.push(format!("camera.{key} is not a known setting"));
                     continue;
