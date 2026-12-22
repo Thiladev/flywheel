@@ -22,9 +22,11 @@ mod engine_voice;
 mod high_pass;
 mod hybrid_engine;
 mod loop_player;
+mod low_pass;
 mod one_shot;
 mod recording;
 mod sampled_engine;
+mod softened;
 mod spec_error;
 
 pub use engine_sound::{EngineSound, EngineSoundSpec};
@@ -33,8 +35,10 @@ pub use engine_voice::EngineVoice;
 pub use hybrid_engine::{HybridEngine, HybridSpec};
 pub use recording::Recording;
 pub use sampled_engine::{SampledEngine, SamplerSpec};
+pub use softened::Softened;
 pub use spec_error::SpecError;
 
 use high_pass::HighPass;
 use loop_player::LoopPlayer;
+use low_pass::LowPass;
 use one_shot::OneShot;

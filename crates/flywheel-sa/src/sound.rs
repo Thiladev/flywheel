@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use flywheel_audio::{EngineSound, EngineSoundSpec, EngineState};
+use flywheel_audio::{EngineSound, EngineSoundSpec, EngineState, EngineVoice, Softened};
 
 use crate::session::Voice;
 
@@ -22,6 +22,10 @@ const SAMPLE_RATE: u32 = 44_100;
 /// Samples per buffer (23 ms) and the number of buffers queued: a little under 100 ms of delay.
 const BUFFER_SAMPLES: usize = 1024;
 const BUFFERS: usize = 4;
+/// Nothing above this frequency is played: the synthesizer's harmonics all being exact multiples
+/// of the firing frequency, the top of it buzzes like a saw. Chosen by ear (from 3000, 2000, 1200
+/// and 800 Hz).
+const CUTOFF_HZ: f64 = 3000.0;
 /// The sound fades out if the game has not updated it for this long.
 const STALE_AFTER: Duration = Duration::from_millis(150);
 
@@ -200,7 +204,7 @@ fn play(shared: &'static Shared) -> Result<(), String> {
         .collect();
     let header_size = core::mem::size_of::<WaveHeader>() as u32;
 
-    let mut synth: Option<(EngineSound, u32)> = None;
+    let mut synth: Option<(Softened<EngineSound>, u32)> = None;
     let mut float_buffer = vec![0.0f32; BUFFER_SAMPLES];
     let mut first = true;
     shared.playing.store(true, Ordering::Relaxed);
@@ -232,7 +236,10 @@ fn play(shared: &'static Shared) -> Result<(), String> {
                     },
                 )
                 .ok()
-                .map(|engine| (engine, key));
+                .map(|engine| {
+                    let rate = f64::from(SAMPLE_RATE);
+                    (Softened::new(engine, rate, CUTOFF_HZ), key)
+                });
             }
             match &mut synth {
                 Some((engine, _)) => engine.render(&state, &mut float_buffer),
