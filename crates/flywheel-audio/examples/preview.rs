@@ -5,15 +5,18 @@
 //! ```
 //!
 //! Each file is mono, 44.1 kHz, 16 bit: an engine idling, revving up under load to the redline,
-//! holding it against the limiter, then lifting off and falling back to idle, for 4, 6 and 8
-//! cylinders, and for 8 cylinders again with everything above 3000, 2000, 1200 and 800 Hz taken
-//! off (`engine-8-cylinders-below-2000-hz.wav`, and so on).
+//! holding it against the limiter, then lifting off and falling back to idle. They are the pipe
+//! model with 4 and 8 cylinders, at several roughnesses (see `PipeTuning`), with everything above
+//! 3000 Hz taken off.
 
 use std::{fs, io, path::PathBuf};
 
-use flywheel_audio::{EngineSound, EngineSoundSpec, EngineState, EngineVoice, Softened};
+use flywheel_audio::{EngineSoundSpec, EngineState, EngineVoice, PipeEngine, PipeTuning, Softened};
 
 const RATE: u32 = 44_100;
+
+/// Nothing above this is kept, as in the game.
+const CUTOFF_HZ: f64 = 3000.0;
 
 fn main() -> io::Result<()> {
     let folder = std::env::args_os()
@@ -21,26 +24,31 @@ fn main() -> io::Result<()> {
         .map_or_else(|| PathBuf::from("target/engine-preview"), PathBuf::from);
     fs::create_dir_all(&folder)?;
 
-    let variants = [
-        (4, None),
-        (6, None),
-        (8, None),
-        (8, Some(3000.0)),
-        (8, Some(2000.0)),
-        (8, Some(1200.0)),
-        (8, Some(800.0)),
+    let tuned = |crank_wander, intake_hiss, unevenness| PipeTuning {
+        crank_wander,
+        intake_hiss,
+        unevenness,
+    };
+    let tunings = [
+        ("a-as-before", tuned(1.0, 1.0, 1.0)),
+        ("b-steady-crank", tuned(0.25, 1.0, 1.0)),
+        ("c-less-hiss", tuned(1.0, 0.25, 1.0)),
+        ("d-even-pipes", tuned(1.0, 1.0, 0.3)),
+        ("e-all-three-halfway", tuned(0.5, 0.5, 0.6)),
+        ("f-all-three", tuned(0.25, 0.25, 0.3)),
     ];
-    for (cylinders, cutoff) in variants {
+    let variants = [4, 8]
+        .into_iter()
+        .flat_map(|cylinders| tunings.map(|(label, tuning)| (cylinders, label, tuning)));
+    for (cylinders, label, tuning) in variants {
+        let rate = f64::from(RATE);
         let spec = EngineSoundSpec {
             cylinders,
             idle_rpm: 850.0,
             redline_rpm: 6500.0,
         };
-        let engine = EngineSound::new(f64::from(RATE), spec).expect("a valid engine");
-        let mut engine: Box<dyn EngineVoice> = match cutoff {
-            Some(hz) => Box::new(Softened::new(engine, f64::from(RATE), hz)),
-            None => Box::new(engine),
-        };
+        let pipes = PipeEngine::with_tuning(rate, spec, tuning).expect("a valid engine");
+        let mut engine = Softened::new(pipes, rate, CUTOFF_HZ);
         let mut samples = Vec::new();
         let mut render = |seconds: f64, state: &dyn Fn(f64) -> EngineState| {
             let frames = (seconds * f64::from(RATE)) as usize;
@@ -67,13 +75,14 @@ fn main() -> io::Result<()> {
         render(3.0, &|_| running(2000.0, 0.35, false)); // cruising
         render(3.0, &|t| running(2000.0 - 1150.0 * t, 0.0, false)); // back to idle
 
-        let name = match cutoff {
-            Some(hz) => format!("engine-{cylinders}-cylinders-below-{hz:.0}-hz.wav"),
-            None => format!("engine-{cylinders}-cylinders.wav"),
-        };
+        let name = format!("pipes-{cylinders}-cylinders-{label}.wav");
         let path = folder.join(name);
         fs::write(&path, wav(&samples))?;
-        println!("{}", path.display());
+        let level = (samples.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>()
+            / samples.len() as f64)
+            .sqrt()
+            / 32768.0;
+        println!("{} (rms {level:.3})", path.display());
     }
     Ok(())
 }

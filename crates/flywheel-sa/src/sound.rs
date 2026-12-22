@@ -1,4 +1,4 @@
-//! The synthesized engine sound, played through the Windows wave out API on a thread of its own.
+//! The synthesized engine sound (the pipe model, `PipeEngine`), played through the Windows wave out API on a thread of its own.
 //!
 //! The game thread says what the engine is doing, once a frame ([`update`]). The thread renders
 //! the sound in small buffers from the latest state and keeps the device fed. If the game stops
@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use flywheel_audio::{EngineSound, EngineSoundSpec, EngineState, EngineVoice, Softened};
+use flywheel_audio::{EngineSoundSpec, EngineState, EngineVoice, PipeEngine, Softened};
 
 use crate::session::Voice;
 
@@ -22,9 +22,7 @@ const SAMPLE_RATE: u32 = 44_100;
 /// Samples per buffer (23 ms) and the number of buffers queued: a little under 100 ms of delay.
 const BUFFER_SAMPLES: usize = 1024;
 const BUFFERS: usize = 4;
-/// Nothing above this frequency is played: the synthesizer's harmonics all being exact multiples
-/// of the firing frequency, the top of it buzzes like a saw. Chosen by ear (from 3000, 2000, 1200
-/// and 800 Hz).
+/// Nothing above this frequency is played: the top of the sound is harsh. Chosen by ear.
 const CUTOFF_HZ: f64 = 3000.0;
 /// The sound fades out if the game has not updated it for this long.
 const STALE_AFTER: Duration = Duration::from_millis(150);
@@ -204,7 +202,7 @@ fn play(shared: &'static Shared) -> Result<(), String> {
         .collect();
     let header_size = core::mem::size_of::<WaveHeader>() as u32;
 
-    let mut synth: Option<(Softened<EngineSound>, u32)> = None;
+    let mut synth: Option<(Softened<PipeEngine>, u32)> = None;
     let mut float_buffer = vec![0.0f32; BUFFER_SAMPLES];
     let mut first = true;
     shared.playing.store(true, Ordering::Relaxed);
@@ -227,7 +225,7 @@ fn play(shared: &'static Shared) -> Result<(), String> {
             );
             let key = wanted.0 ^ wanted.1.to_bits() ^ wanted.2.to_bits().rotate_left(7);
             if synth.as_ref().is_none_or(|(_, built)| *built != key) {
-                synth = EngineSound::new(
+                synth = PipeEngine::new(
                     f64::from(SAMPLE_RATE),
                     EngineSoundSpec {
                         cylinders: wanted.0.clamp(1, 12),
