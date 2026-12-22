@@ -1,5 +1,7 @@
 use core::f32::consts::TAU;
 
+use flywheel_drivetrain::Firing;
+
 use crate::WaveGuide;
 
 // What a cylinder is, taken from the physically informed model the sound is after (see
@@ -45,6 +47,8 @@ pub(crate) struct PipeCylinder {
     exhaust: WaveGuide,
     intake: WaveGuide,
     extractor: WaveGuide,
+    /// How loud its exhaust is heard.
+    level: f32,
     pressure: f32,
     extractor_exhaust: f32,
 }
@@ -79,10 +83,16 @@ fn fuel_ignition(crank: f32, ignition_time: f32) -> f32 {
 }
 
 impl PipeCylinder {
-    /// The `index`th cylinder of an engine, `crank_offset` turns of the cycle after the first,
-    /// for sound at `sample_rate` Hz. `unevenness` is how far its pipes are from the average
-    /// ones, from 0 (the average) to 1 (its own).
-    pub(crate) fn new(index: usize, crank_offset: f32, unevenness: f32, sample_rate: f64) -> Self {
+    /// The `index`th cylinder of an engine, firing as `firing` says, for sound at `sample_rate`
+    /// Hz. `unevenness` is how far its pipes are from the average ones, from 0 (the average) to
+    /// 1 (its own), and `length` is what the engine's exhaust pipes are stretched by.
+    pub(crate) fn new(
+        index: usize,
+        firing: Firing,
+        unevenness: f32,
+        length: f32,
+        sample_rate: f64,
+    ) -> Self {
         let own = PIPES[index % PIPES.len()];
         let count = PIPES.len() as f32;
         let mean = PIPES.iter().fold((0.0, 0.0, 0.0, 0.0), |sum, pipe| {
@@ -100,10 +110,16 @@ impl PipeCylinder {
         let reflection = blend(mean.3, own.3);
         let samples = |seconds: f32| (f64::from(seconds) * sample_rate) as usize;
         Self {
-            crank_offset,
-            exhaust: WaveGuide::new(samples(exhaust), reflection, 0.06),
+            // A cylinder further on in the crank fires earlier.
+            crank_offset: (-firing.at).rem_euclid(1.0),
+            exhaust: WaveGuide::new(samples(exhaust * length), reflection, 0.06),
             intake: WaveGuide::new(samples(intake), 1.0, -0.757_582_7),
-            extractor: WaveGuide::new(samples(extractor), 0.0, -0.000_812_947_75),
+            extractor: WaveGuide::new(
+                samples(extractor * length + firing.header),
+                0.0,
+                -0.000_812_947_75,
+            ),
+            level: firing.level,
             pressure: 0.0,
             extractor_exhaust: 0.0,
         }
@@ -135,7 +151,7 @@ impl PipeCylinder {
 
         CylinderOut {
             intake: intake.second,
-            exhaust: extractor.second,
+            exhaust: extractor.second * self.level,
             vibration: self.pressure,
         }
     }
@@ -164,7 +180,7 @@ mod tests {
 
     #[test]
     fn a_cylinder_burns_once_a_cycle() {
-        let mut cylinder = PipeCylinder::new(0, 0.0, 1.0, 44_100.0);
+        let mut cylinder = PipeCylinder::new(0, Firing::at(0.0), 1.0, 1.0, 44_100.0);
         let mut burning = 0;
         for n in 0..1000 {
             let crank = n as f32 / 1000.0;

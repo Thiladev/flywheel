@@ -5,13 +5,15 @@
 //! ```
 //!
 //! Each file is mono, 44.1 kHz, 16 bit: an engine idling, revving up under load to the redline,
-//! holding it against the limiter, then lifting off and falling back to idle. They are the pipe
-//! model with 4 and 8 cylinders, at several roughnesses (see `PipeTuning`), with everything above
-//! 3000 Hz taken off.
+//! holding it against the limiter, then lifting off and falling back to idle. There is one for
+//! each kind of engine (the pipe model, with everything above 3000 Hz taken off).
 
 use std::{fs, io, path::PathBuf};
 
-use flywheel_audio::{EngineSoundSpec, EngineState, EngineVoice, PipeEngine, PipeTuning, Softened};
+use flywheel_audio::{EngineSoundSpec, EngineState, EngineVoice, PipeEngine, Softened};
+use flywheel_drivetrain::{
+    EngineLayout, FlatLayout, FlatPlaneVLayout, InlineLayout, RotaryLayout, VLayout,
+};
 
 const RATE: u32 = 44_100;
 
@@ -24,30 +26,28 @@ fn main() -> io::Result<()> {
         .map_or_else(|| PathBuf::from("target/engine-preview"), PathBuf::from);
     fs::create_dir_all(&folder)?;
 
-    let tuned = |crank_wander, intake_hiss, unevenness| PipeTuning {
-        crank_wander,
-        intake_hiss,
-        unevenness,
-    };
-    let tunings = [
-        ("a-as-before", tuned(1.0, 1.0, 1.0)),
-        ("b-steady-crank", tuned(0.25, 1.0, 1.0)),
-        ("c-less-hiss", tuned(1.0, 0.25, 1.0)),
-        ("d-even-pipes", tuned(1.0, 1.0, 0.3)),
-        ("e-all-three-halfway", tuned(0.5, 0.5, 0.6)),
-        ("f-all-three", tuned(0.25, 0.25, 0.3)),
+    let engines: [(&str, &dyn EngineLayout, u32, f64, f64); 12] = [
+        ("inline-4", &InlineLayout, 4, 800.0, 6500.0),
+        ("flat-4-boxer", &FlatLayout, 4, 800.0, 7000.0),
+        ("flat-6", &FlatLayout, 6, 800.0, 7500.0),
+        ("inline-6-truck-diesel", &InlineLayout, 6, 650.0, 2800.0),
+        ("v6", &FlatPlaneVLayout, 6, 650.0, 5500.0),
+        ("v8-cross-plane", &VLayout, 8, 700.0, 5800.0),
+        ("v8-flat-plane", &FlatPlaneVLayout, 8, 1000.0, 8500.0),
+        ("v12", &FlatPlaneVLayout, 12, 1000.0, 8000.0),
+        ("v-twin", &FlatPlaneVLayout, 2, 900.0, 5500.0),
+        ("v4-bike", &FlatPlaneVLayout, 4, 1100.0, 11000.0),
+        ("single-bike", &InlineLayout, 1, 1800.0, 10500.0),
+        ("rotary", &RotaryLayout, 4, 850.0, 8000.0),
     ];
-    let variants = [4, 8]
-        .into_iter()
-        .flat_map(|cylinders| tunings.map(|(label, tuning)| (cylinders, label, tuning)));
-    for (cylinders, label, tuning) in variants {
+    for (label, layout, cylinders, idle, redline) in engines {
         let rate = f64::from(RATE);
         let spec = EngineSoundSpec {
             cylinders,
-            idle_rpm: 850.0,
-            redline_rpm: 6500.0,
+            idle_rpm: idle,
+            redline_rpm: redline,
         };
-        let pipes = PipeEngine::with_tuning(rate, spec, tuning).expect("a valid engine");
+        let pipes = PipeEngine::new(rate, spec, layout).expect("a valid engine");
         let mut engine = Softened::new(pipes, rate, CUTOFF_HZ);
         let mut samples = Vec::new();
         let mut render = |seconds: f64, state: &dyn Fn(f64) -> EngineState| {
@@ -68,14 +68,15 @@ fn main() -> io::Result<()> {
             limiter,
             level: 1.0,
         };
-        render(3.0, &|_| running(850.0, 0.05, false)); // idle
-        render(5.0, &|t| running(850.0 + 5650.0 * t, 1.0, false)); // full throttle to the redline
-        render(1.5, &|_| running(6500.0, 1.0, true)); // against the limiter
-        render(4.0, &|t| running(6500.0 - 4500.0 * t, 0.0, false)); // off the throttle
-        render(3.0, &|_| running(2000.0, 0.35, false)); // cruising
-        render(3.0, &|t| running(2000.0 - 1150.0 * t, 0.0, false)); // back to idle
+        let span = redline - idle;
+        render(3.0, &|_| running(idle, 0.05, false)); // idle
+        render(5.0, &|t| running(idle + span * t, 1.0, false)); // full throttle to the redline
+        render(1.5, &|_| running(redline, 1.0, true)); // against the limiter
+        render(4.0, &|t| running(redline - 0.8 * span * t, 0.0, false)); // off the throttle
+        render(3.0, &|_| running(idle + 0.2 * span, 0.35, false)); // cruising
+        render(3.0, &|t| running(idle + 0.2 * span * (1.0 - t), 0.0, false)); // back to idle
 
-        let name = format!("pipes-{cylinders}-cylinders-{label}.wav");
+        let name = format!("{label}.wav");
         let path = folder.join(name);
         fs::write(&path, wav(&samples))?;
         let level = (samples.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>()

@@ -44,6 +44,7 @@ mod differential;
 mod drivetrain;
 mod error;
 mod gearbox;
+mod layout;
 mod models;
 mod pedals;
 mod power;
@@ -63,6 +64,9 @@ pub use gearbox::{
     HydraulicAutomaticSpec, LockupSpec, SequentialGearbox, ShiftOutcome, ShiftRequest,
     SingleSpeedGearbox,
 };
+pub use layout::{
+    EngineLayout, Firing, FlatLayout, FlatPlaneVLayout, InlineLayout, RotaryLayout, VLayout,
+};
 pub use models::{
     Built, DriverInput, Fitting, GearboxModel, GearboxType, JOIN_MAX_SHARE, JOIN_STANDSTILL,
     LeverControl, ManualPattern, Wants,
@@ -75,6 +79,6 @@ pub use power::{
 pub use trial::{Trial, full_throttle_run};
 pub use units::{RAD_S_PER_RPM, rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
 pub use vehicle::{
-    EngineDef, EngineLayout, EngineTuning, GearboxTuning, Tuning, TurboDef, Vehicle, VehicleClass,
-    VehicleParams, VehicleSpec, resolve,
+    EngineDef, EngineTuning, GearboxTuning, Tuning, TurboDef, Vehicle, VehicleClass, VehicleParams,
+    VehicleSpec, resolve,
 };

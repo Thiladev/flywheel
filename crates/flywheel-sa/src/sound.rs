@@ -15,6 +15,7 @@ use std::{
 };
 
 use flywheel_audio::{EngineSoundSpec, EngineState, EngineVoice, PipeEngine, Softened};
+use flywheel_drivetrain::{EngineLayout, InlineLayout};
 
 use crate::session::Voice;
 
@@ -80,6 +81,8 @@ struct Shared {
     running: AtomicBool,
     limiter: AtomicBool,
     cylinders: AtomicU32,
+    /// How the cylinders are arranged. Behind a lock, which is only ever held to copy it.
+    layout: Mutex<&'static dyn EngineLayout>,
     idle_rpm: AtomicU32,
     redline_rpm: AtomicU32,
     /// The device is open and the thread is playing.
@@ -98,6 +101,7 @@ fn shared() -> &'static Shared {
         running: AtomicBool::new(false),
         limiter: AtomicBool::new(false),
         cylinders: AtomicU32::new(4),
+        layout: Mutex::new(&InlineLayout),
         idle_rpm: AtomicU32::new(850.0f32.to_bits()),
         redline_rpm: AtomicU32::new(6500.0f32.to_bits()),
         playing: AtomicBool::new(false),
@@ -124,6 +128,7 @@ pub fn update(voice: &Voice) {
     shared.running.store(voice.running, Ordering::Relaxed);
     shared.limiter.store(voice.limiter, Ordering::Relaxed);
     shared.cylinders.store(voice.cylinders, Ordering::Relaxed);
+    *shared.layout.lock().unwrap_or_else(PoisonError::into_inner) = voice.layout;
     shared
         .idle_rpm
         .store((voice.idle_rpm as f32).to_bits(), Ordering::Relaxed);
@@ -133,6 +138,13 @@ pub fn update(voice: &Voice) {
     shared
         .stamp
         .store(shared.start.elapsed().as_millis() as u64, Ordering::Release);
+}
+
+/// A number that differs from one layout's name to another's, for telling when it changes.
+fn hash_of(name: &str) -> u32 {
+    name.bytes().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
 }
 
 fn ensure_started() {
@@ -223,7 +235,11 @@ fn play(shared: &'static Shared) -> Result<(), String> {
                 f32::from_bits(shared.idle_rpm.load(Ordering::Relaxed)),
                 f32::from_bits(shared.redline_rpm.load(Ordering::Relaxed)),
             );
-            let key = wanted.0 ^ wanted.1.to_bits() ^ wanted.2.to_bits().rotate_left(7);
+            let layout = *shared.layout.lock().unwrap_or_else(PoisonError::into_inner);
+            let key = wanted.0
+                ^ wanted.1.to_bits()
+                ^ wanted.2.to_bits().rotate_left(7)
+                ^ hash_of(layout.id());
             if synth.as_ref().is_none_or(|(_, built)| *built != key) {
                 synth = PipeEngine::new(
                     f64::from(SAMPLE_RATE),
@@ -232,6 +248,7 @@ fn play(shared: &'static Shared) -> Result<(), String> {
                         idle_rpm: f64::from(wanted.1),
                         redline_rpm: f64::from(wanted.2),
                     },
+                    layout,
                 )
                 .ok()
                 .map(|engine| {

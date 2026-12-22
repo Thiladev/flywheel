@@ -12,6 +12,8 @@
 //! `DasEtwas/enginesound` (MIT licence) implements it, and the numbers of the pipes are that
 //! program's default engine's.
 
+use flywheel_drivetrain::EngineLayout;
+
 use crate::{
     EngineSoundSpec, EngineState, EngineVoice, Noise, OnePole, PipeTuning, SpecError, WaveGuide,
     pipe_cylinder::{PipeCylinder, intake_valve},
@@ -23,6 +25,10 @@ const VIBRATION_VOLUME: f32 = 0.036_345_694;
 const EXHAUST_VOLUME: f32 = 0.638_718_37;
 /// The master level, so that the sound is about as loud as the synthesizer's.
 const MASTER: f32 = 0.9;
+/// The revs at which the pipes are as long as the model's: an engine that revs lower is a bigger
+/// one with longer pipes, which sounds deeper, and the other way round.
+const ORDINARY_REDLINE: f64 = 6500.0;
+const PIPE_LENGTHS: (f64, f64) = (0.65, 1.7);
 const INTAKE_NOISE: f32 = 0.181_124_72;
 /// Filters, Hz.
 const INTAKE_NOISE_CUTOFF: f64 = 10_937.0;
@@ -85,8 +91,12 @@ impl PipeEngine {
     ///
     /// # Errors
     /// When the sample rate or the engine is out of range.
-    pub fn new(sample_rate: f64, spec: EngineSoundSpec) -> Result<Self, SpecError> {
-        Self::with_tuning(sample_rate, spec, PipeTuning::default())
+    pub fn new(
+        sample_rate: f64,
+        spec: EngineSoundSpec,
+        layout: &dyn EngineLayout,
+    ) -> Result<Self, SpecError> {
+        Self::with_tuning(sample_rate, spec, layout, PipeTuning::default())
     }
 
     /// The same, with the roughness `tuning` says.
@@ -96,6 +106,7 @@ impl PipeEngine {
     pub fn with_tuning(
         sample_rate: f64,
         spec: EngineSoundSpec,
+        layout: &dyn EngineLayout,
         tuning: PipeTuning,
     ) -> Result<Self, SpecError> {
         if !(8000.0..=192_000.0).contains(&sample_rate) {
@@ -107,19 +118,24 @@ impl PipeEngine {
         if !(spec.idle_rpm > 0.0 && spec.redline_rpm > spec.idle_rpm) {
             return Err(SpecError("the redline must be above the idle speed"));
         }
-        let count = spec.cylinders as usize;
+        let size = (ORDINARY_REDLINE / spec.redline_rpm)
+            .sqrt()
+            .clamp(PIPE_LENGTHS.0, PIPE_LENGTHS.1) as f32;
+        let length = size * layout.pipe_length();
         let samples = |seconds: f32| (f64::from(seconds) * sample_rate) as usize;
         Ok(Self {
             sample_rate,
             tuning,
-            cylinders: (0..count)
-                .map(|n| {
-                    let offset = n as f32 / count as f32;
-                    PipeCylinder::new(n, offset, tuning.unevenness, sample_rate)
+            cylinders: layout
+                .firings(spec.cylinders)
+                .into_iter()
+                .enumerate()
+                .map(|(n, firing)| {
+                    PipeCylinder::new(n, firing, tuning.unevenness, length, sample_rate)
                 })
                 .collect(),
             straight_pipe: WaveGuide::new(
-                samples(STRAIGHT_PIPE.0),
+                samples(STRAIGHT_PIPE.0 * length),
                 STRAIGHT_PIPE.1,
                 STRAIGHT_PIPE.2,
             ),
@@ -241,19 +257,20 @@ impl EngineVoice for PipeEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flywheel_drivetrain::{FlatLayout, FlatPlaneVLayout, InlineLayout, VLayout};
 
     const RATE: f64 = 44_100.0;
 
+    fn spec(cylinders: u32) -> EngineSoundSpec {
+        EngineSoundSpec {
+            cylinders,
+            idle_rpm: 800.0,
+            redline_rpm: 6500.0,
+        }
+    }
+
     fn engine(cylinders: u32) -> PipeEngine {
-        PipeEngine::new(
-            RATE,
-            EngineSoundSpec {
-                cylinders,
-                idle_rpm: 800.0,
-                redline_rpm: 6500.0,
-            },
-        )
-        .unwrap()
+        PipeEngine::new(RATE, spec(cylinders), &InlineLayout).unwrap()
     }
 
     fn state(rpm: f64, load: f64) -> EngineState {
@@ -354,12 +371,7 @@ mod tests {
     #[test]
     fn a_smoother_tuning_is_more_regular() {
         let measure = |tuning| {
-            let spec = EngineSoundSpec {
-                cylinders: 8,
-                idle_rpm: 800.0,
-                redline_rpm: 6500.0,
-            };
-            let mut engine = PipeEngine::with_tuning(RATE, spec, tuning).unwrap();
+            let mut engine = PipeEngine::with_tuning(RATE, spec(8), &InlineLayout, tuning).unwrap();
             render(&mut engine, &state(2400.0, 0.5), 0.7);
             regularity(&render(&mut engine, &state(2400.0, 0.5), 2.0), 2400.0)
         };
@@ -370,6 +382,34 @@ mod tests {
         });
         let smooth = measure(PipeTuning::default());
         assert!(smooth > rough + 0.05, "{smooth} against {rough}");
+    }
+
+    /// How much of the sound is away from the firing frequency and its multiples: what makes
+    /// one arrangement sound unlike another with the same number of cylinders.
+    fn lumpiness(layout: &dyn EngineLayout, cylinders: u32) -> f64 {
+        let rpm = 2400.0;
+        let mut engine = PipeEngine::new(RATE, spec(cylinders), layout).unwrap();
+        render(&mut engine, &state(rpm, 0.7), 0.7);
+        let out = render(&mut engine, &state(rpm, 0.7), 2.0);
+        let cycle = rpm / 120.0;
+        let all: f64 = (1..200)
+            .map(|k| strength(&out, cycle * f64::from(k)).powi(2))
+            .sum();
+        let off: f64 = (1..200)
+            .filter(|k| k % cylinders != 0)
+            .map(|k| strength(&out, cycle * f64::from(k)).powi(2))
+            .sum();
+        off / all
+    }
+
+    #[test]
+    fn the_layouts_sound_unlike_each_other() {
+        let cross = lumpiness(&VLayout, 8);
+        let flat_plane = lumpiness(&FlatPlaneVLayout, 8);
+        assert!(cross > 1.2 * flat_plane, "{cross} against {flat_plane}");
+        let boxer = lumpiness(&FlatLayout, 4);
+        let straight = lumpiness(&InlineLayout, 4);
+        assert!(boxer > 1.2 * straight, "{boxer} against {straight}");
     }
 
     #[test]
@@ -386,36 +426,28 @@ mod tests {
             idle_rpm: 800.0,
             redline_rpm: 6500.0,
         };
-        assert!(PipeEngine::new(100.0, spec).is_err());
-        assert!(
-            PipeEngine::new(
-                RATE,
-                EngineSoundSpec {
-                    cylinders: 0,
-                    ..spec
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            PipeEngine::new(
-                RATE,
-                EngineSoundSpec {
-                    cylinders: 13,
-                    ..spec
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            PipeEngine::new(
-                RATE,
-                EngineSoundSpec {
-                    redline_rpm: 500.0,
-                    ..spec
-                }
-            )
-            .is_err()
-        );
+        let refused = |rate, spec| PipeEngine::new(rate, spec, &InlineLayout).is_err();
+        assert!(refused(100.0, spec));
+        assert!(refused(
+            RATE,
+            EngineSoundSpec {
+                cylinders: 0,
+                ..spec
+            }
+        ));
+        assert!(refused(
+            RATE,
+            EngineSoundSpec {
+                cylinders: 13,
+                ..spec
+            }
+        ));
+        assert!(refused(
+            RATE,
+            EngineSoundSpec {
+                redline_rpm: 500.0,
+                ..spec
+            }
+        ));
     }
 }

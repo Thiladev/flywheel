@@ -8,7 +8,7 @@
 //! id = "rocketeer-455"
 //! name = "Rocketeer 455 V8"
 //! cylinders = 8
-//! layout = "v"                     # "inline", "v", "flat" or "rotary"
+//! layout = "v"                     # "inline", "v" (cross-plane), "flat-plane-v", "flat" or "rotary"
 //! redline_rpm = 5200
 //! idle_rpm = 750
 //! sound = "cutlass" # the recordings the plugin plays for it (a name the game's plugin knows)
@@ -54,25 +54,31 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::layout::{
+    EngineLayout, FlatLayout, FlatPlaneVLayout, InlineLayout, RotaryLayout, VLayout,
+};
 use crate::power::DEFAULT_BOOST_LOAD;
-use crate::vehicle::{EngineLayout, EngineTuning, GearboxTuning, Tuning, TurboDef};
+use crate::vehicle::{EngineTuning, GearboxTuning, Tuning, TurboDef};
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum LayoutEntry {
     Inline,
     V,
+    #[serde(rename = "flat-plane-v")]
+    FlatPlaneV,
     Flat,
     Rotary,
 }
 
-impl From<LayoutEntry> for EngineLayout {
+impl From<LayoutEntry> for &'static dyn EngineLayout {
     fn from(layout: LayoutEntry) -> Self {
         match layout {
-            LayoutEntry::Inline => Self::Inline,
-            LayoutEntry::V => Self::V,
-            LayoutEntry::Flat => Self::Flat,
-            LayoutEntry::Rotary => Self::Rotary,
+            LayoutEntry::Inline => &InlineLayout,
+            LayoutEntry::V => &VLayout,
+            LayoutEntry::FlatPlaneV => &FlatPlaneVLayout,
+            LayoutEntry::Flat => &FlatLayout,
+            LayoutEntry::Rotary => &RotaryLayout,
         }
     }
 }
@@ -433,7 +439,7 @@ mod tests {
         assert_eq!(tuning.engine.cylinders, Some(8));
         // Kilometres per hour in the file, metres per second in the tuning.
         assert!((tuning.top_speed.unwrap() - 200.0 / 3.6).abs() < 1e-9);
-        assert_eq!(tuning.engine.layout, Some(EngineLayout::V));
+        assert_eq!(tuning.engine.layout.map(EngineLayout::id), Some("v"));
         assert_eq!(
             tuning.engine.torque_curve,
             Some(vec![(1000.0, 420.0), (3200.0, 640.0), (5200.0, 470.0)])

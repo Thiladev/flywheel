@@ -15,6 +15,7 @@ use crate::differential::DriveLayout;
 use crate::drivetrain::Drivetrain;
 use crate::error::{ConfigError, ensure, positive};
 use crate::gearbox::{Gear, GearRatios};
+use crate::layout::{EngineLayout, InlineLayout};
 use crate::models::{Fitting, GearboxType, JOIN_MAX_SHARE};
 use crate::models::{HPattern, ManualPattern, Sequential};
 use crate::power::{Engine, EngineSpec, Turbo};
@@ -101,18 +102,6 @@ const DRAG_SAMPLES: u32 = 64;
 /// The rolling resistance reaches its full value at this speed (m/s) and fades out below it.
 const ROLLING_FULL_SPEED: f64 = 0.5;
 
-/// How an engine's cylinders are arranged. The simulation does not care; an engine sound will.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum EngineLayout {
-    #[default]
-    Inline,
-    V,
-    Flat,
-    /// A Wankel engine: `cylinders` is then the number of firings per two turns of the output
-    /// shaft (a two-rotor engine fires four times), which is what a sound needs.
-    Rotary,
-}
-
 /// A turbocharger as the data has it: see [`Turbo`] for what the numbers mean. The engine's
 /// `torque_curve` is then what it makes at full boost.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,7 +123,7 @@ pub struct EngineDef {
     /// What it is called.
     pub name: String,
     pub cylinders: u32,
-    pub layout: EngineLayout,
+    pub layout: &'static dyn EngineLayout,
     pub redline_rpm: f64,
     pub idle_rpm: f64,
     /// What the engine sounds like: the name of a set of recordings, which the game's plugin
@@ -165,7 +154,7 @@ impl EngineDef {
 pub struct EngineTuning {
     pub name: Option<String>,
     pub cylinders: Option<u32>,
-    pub layout: Option<EngineLayout>,
+    pub layout: Option<&'static dyn EngineLayout>,
     pub redline_rpm: Option<f64>,
     pub idle_rpm: Option<f64>,
     pub sound: Option<String>,
@@ -362,7 +351,7 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
         cylinders: engine_tuning
             .cylinders
             .unwrap_or_else(|| cylinders_for(spec.class, peak)),
-        layout: engine_tuning.layout.unwrap_or_default(),
+        layout: engine_tuning.layout.unwrap_or(&InlineLayout),
         redline_rpm,
         idle_rpm: engine_tuning.idle_rpm.unwrap_or(IDLE_SHARE * redline_rpm),
         sound: engine_tuning.sound.clone(),
@@ -427,6 +416,8 @@ pub struct Vehicle {
     pub idle_rpm: f64,
     /// For an engine sound.
     pub cylinders: u32,
+    /// How the cylinders are arranged, for an engine sound.
+    pub layout: &'static dyn EngineLayout,
     pub forward_gears: u8,
     pub gearbox: GearboxType,
     /// How a manual gearbox's lever works on this vehicle.
@@ -540,6 +531,7 @@ impl Vehicle {
             redline_rpm,
             idle_rpm: engine_def.idle_rpm,
             cylinders: engine_def.cylinders,
+            layout: engine_def.layout,
             forward_gears: params.ratios.forward_gears(),
             gearbox,
             pattern,
@@ -574,6 +566,7 @@ fn cylinders_for(class: VehicleClass, peak_torque: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::VLayout;
 
     /// A mid-sized rear-drive car.
     fn spec() -> VehicleSpec {
@@ -697,7 +690,7 @@ mod tests {
         EngineTuning {
             name: Some("Test V8".to_owned()),
             cylinders: Some(8),
-            layout: Some(EngineLayout::V),
+            layout: Some(&VLayout),
             redline_rpm: Some(5200.0),
             idle_rpm: Some(750.0),
             sound: Some("test".to_owned()),
@@ -726,7 +719,7 @@ mod tests {
         assert_eq!(params.engine.name, "Test V8");
         assert_eq!(params.engine.peak_torque(), 640.0);
         assert_eq!(params.engine.cylinders, 8);
-        assert_eq!(params.engine.layout, EngineLayout::V);
+        assert_eq!(params.engine.layout.id(), "v");
         assert_eq!(params.engine.idle_rpm, 750.0);
         let vehicle = Vehicle::build_params(&params, 0.0, GearboxType::MANUAL).unwrap();
         assert_eq!(vehicle.peak_torque, 640.0);
