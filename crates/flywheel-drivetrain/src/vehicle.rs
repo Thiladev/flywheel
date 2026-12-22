@@ -199,6 +199,10 @@ pub struct Tuning {
     pub gearbox: GearboxTuning,
     /// Metres.
     pub wheel_radius: Option<f64>,
+    /// Kilograms the simulation moves (a bike with its rider, say) where the game's own mass for
+    /// the vehicle is not what it weighs. The stock first-gear pull that a derived engine is
+    /// scaled to still uses the stock mass.
+    pub mass: Option<f64>,
 }
 
 impl Tuning {
@@ -209,6 +213,7 @@ impl Tuning {
             engine: self.engine.over(&over.engine),
             gearbox: self.gearbox.over(&over.gearbox),
             wheel_radius: over.wheel_radius.or(self.wheel_radius),
+            mass: over.mass.or(self.mass),
         }
     }
 }
@@ -248,7 +253,8 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
         "gear speeds must be finite",
     )?;
     let gears = tops.len();
-    let mass = spec.mass;
+    let mass = tuning.mass.unwrap_or(spec.mass);
+    ensure(positive(mass), "the mass must be positive")?;
     let engine_tuning = &tuning.engine;
 
     let (class_radius, class_redline, class_final_drive, rolling_coefficient) = match spec.class {
@@ -300,7 +306,7 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
     let torque_curve = match &engine_tuning.torque_curve {
         Some(points) => points.clone(),
         None => {
-            let peak = mass * spec.first_gear_acceleration * radius
+            let peak = spec.mass * spec.first_gear_acceleration * radius
                 / (first_total * DRIVETRAIN_EFFICIENCY)
                 / FIRST_GEAR_TORQUE_SHARE;
             TORQUE_SHAPE
@@ -674,6 +680,7 @@ mod tests {
                 final_drive: Some(3.42),
             },
             wheel_radius: Some(0.34),
+            mass: None,
         };
         let params = resolve(&spec(), &tuning).unwrap();
         assert_eq!(params.ratios.forward_gears(), 3);
@@ -700,6 +707,7 @@ mod tests {
                 ..GearboxTuning::default()
             },
             wheel_radius: Some(0.3),
+            mass: Some(300.0),
         };
         let vehicle = Tuning {
             engine: EngineTuning {
@@ -718,6 +726,7 @@ mod tests {
         assert_eq!(merged.gearbox.final_drive, Some(3.0));
         assert_eq!(merged.gearbox.reverse, Some(2.0));
         assert_eq!(merged.wheel_radius, Some(0.3));
+        assert_eq!(merged.mass, Some(300.0));
     }
 
     #[test]
@@ -753,5 +762,26 @@ mod tests {
             },
             ..Tuning::default()
         }));
+    }
+
+    #[test]
+    fn a_mass_that_is_given_is_the_mass_the_vehicle_moves() {
+        let tuning = Tuning {
+            engine: big_v8(),
+            mass: Some(850.0),
+            ..Tuning::default()
+        };
+        let light = resolve(&spec(), &tuning).unwrap();
+        assert_eq!(light.mass, 850.0);
+        let vehicle = Vehicle::build_params(&light, 0.0, GearboxType::MANUAL).unwrap();
+        assert_eq!(vehicle.mass, 850.0);
+        // The engine is not rescaled by it: only the stock mass is behind a derived engine.
+        let heavy = resolve(&spec(), &tuned(big_v8())).unwrap();
+        assert_eq!(heavy.engine.peak_torque(), light.engine.peak_torque());
+        let bad = Tuning {
+            mass: Some(-1.0),
+            ..Tuning::default()
+        };
+        assert!(resolve(&spec(), &bad).is_err());
     }
 }

@@ -18,6 +18,7 @@
 //! id = "muscle"
 //! engine = "rocketeer-455"
 //! wheel_radius = 0.34              # m
+//! mass = 265                       # kg the simulation moves; a bike with its rider, say
 //! [archetype.gearbox]
 //! final_drive = 3.42
 //!
@@ -115,6 +116,7 @@ struct ArchetypeEntry {
     id: String,
     engine: Option<String>,
     wheel_radius: Option<f64>,
+    mass: Option<f64>,
     #[serde(default)]
     gearbox: GearboxEntry,
 }
@@ -128,6 +130,7 @@ struct VehicleFileEntry {
     archetype: Option<String>,
     engine: Option<String>,
     wheel_radius: Option<f64>,
+    mass: Option<f64>,
     #[serde(default)]
     gearbox: GearboxEntry,
 }
@@ -187,6 +190,7 @@ impl Catalog {
                             engine: EngineTuning::default(),
                             gearbox: a.gearbox.tuning(),
                             wheel_radius: a.wheel_radius,
+                            mass: a.mass,
                         };
                         c.archetypes.insert(a.id, (a.engine, tuning));
                     }),
@@ -201,6 +205,7 @@ impl Catalog {
                                 engine: EngineTuning::default(),
                                 gearbox: v.gearbox.tuning(),
                                 wheel_radius: v.wheel_radius,
+                                mass: v.mass,
                             },
                         };
                         c.vehicles.insert(v.model, entry);
@@ -348,6 +353,7 @@ mod tests {
         id = "muscle"
         engine = "buzzbox"
         wheel_radius = 0.34
+        mass = 265
         [archetype.gearbox]
         final_drive = 3.42
 
@@ -385,6 +391,7 @@ mod tests {
         );
         // The wheel and the final drive come from the archetype, the ratios from the vehicle.
         assert_eq!(tuning.wheel_radius, Some(0.34));
+        assert_eq!(tuning.mass, Some(265.0));
         assert_eq!(tuning.gearbox.final_drive, Some(3.42));
         assert_eq!(tuning.gearbox.forward, Some(vec![2.5, 1.6, 1.0]));
         assert_eq!(tuning.gearbox.reverse, Some(2.2));

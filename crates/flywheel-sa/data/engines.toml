@@ -60,3 +60,165 @@ redline_rpm = 8500
 idle_rpm = 1100
 inertia = 0.06
 torque_curve = [[1500, 70], [3000, 85], [4500, 95], [6000, 105], [7500, 100], [8500, 85]]
+
+# ---- Batch 2 ----
+
+[[engine]]
+id = "bowtie-350"
+name = "Bow-Tie 350 V8"
+cylinders = 8
+layout = "v"
+redline_rpm = 5600
+idle_rpm = 700
+inertia = 0.25
+torque_curve = [[1000, 270], [2000, 340], [3000, 370], [3600, 375], [4400, 350], [5200, 300], [5600, 265]]
+
+[[engine]]
+id = "bowtie-305"
+name = "Bow-Tie 305 V8"
+cylinders = 8
+layout = "v"
+redline_rpm = 5200
+idle_rpm = 700
+inertia = 0.24
+torque_curve = [[1000, 210], [2000, 260], [3000, 285], [3600, 290], [4400, 270], [5000, 235], [5200, 215]]
+
+[[engine]]
+id = "tidy-16"
+name = "Tidy 1.6 I4"
+cylinders = 4
+layout = "inline"
+redline_rpm = 6500
+idle_rpm = 800
+inertia = 0.09
+torque_curve = [[1000, 95], [2000, 125], [3000, 138], [4000, 145], [5000, 140], [6000, 120], [6500, 100]]
+
+[[engine]]
+id = "subari-20t"
+name = "Subari 2.0 Turbo Flat-4"
+cylinders = 4
+layout = "flat"
+redline_rpm = 6800
+idle_rpm = 800
+inertia = 0.14
+torque_curve = [[1000, 150], [2000, 200], [3000, 320], [4000, 350], [5000, 340], [6000, 300], [6800, 250]]
+
+[[engine]]
+id = "nissen-rb26"
+name = "Nissen RB26 Twin-Turbo I6"
+cylinders = 6
+layout = "inline"
+redline_rpm = 7200
+idle_rpm = 850
+inertia = 0.17
+torque_curve = [[1000, 180], [2000, 260], [3000, 330], [4000, 370], [5000, 390], [6000, 360], [7000, 310], [7200, 290]]
+
+[[engine]]
+id = "vyper-80"
+name = "Vyper 8.0 V10"
+cylinders = 10
+layout = "v"
+redline_rpm = 5800
+idle_rpm = 700
+inertia = 0.35
+torque_curve = [[1000, 380], [2000, 520], [3000, 600], [3700, 640], [4500, 610], [5200, 560], [5800, 500]]
+
+[[engine]]
+id = "ferrero-29tt"
+name = "Ferrero 2.9 Twin-Turbo V8"
+cylinders = 8
+layout = "v"
+redline_rpm = 7500
+idle_rpm = 1000
+inertia = 0.15
+torque_curve = [[1000, 200], [2000, 250], [3000, 420], [4000, 580], [5000, 560], [6000, 520], [7000, 470], [7500, 420]]
+
+[[engine]]
+id = "ferrero-34"
+name = "Ferrero 3.4 V8"
+cylinders = 8
+layout = "v"
+redline_rpm = 7400
+idle_rpm = 1000
+inertia = 0.14
+torque_curve = [[1000, 180], [2000, 230], [3000, 270], [4000, 310], [4800, 325], [6000, 310], [7200, 260], [7400, 245]]
+
+[[engine]]
+id = "porsh-36"
+name = "Porsh 3.6 Flat-6"
+cylinders = 6
+layout = "flat"
+redline_rpm = 7200
+idle_rpm = 800
+inertia = 0.16
+torque_curve = [[1000, 210], [2000, 270], [3000, 320], [4250, 370], [5500, 350], [6800, 300], [7200, 270]]
+
+[[engine]]
+id = "bugwagen-16"
+name = "Bugwagen 1.6 Flat-4"
+cylinders = 4
+layout = "flat"
+redline_rpm = 4600
+idle_rpm = 850
+inertia = 0.12
+torque_curve = [[800, 70], [1500, 95], [2200, 108], [3000, 105], [4000, 92], [4600, 78]]
+
+[[engine]]
+id = "honka-600"
+name = "Honka 600 I4"
+cylinders = 4
+layout = "inline"
+redline_rpm = 13500
+idle_rpm = 1400
+inertia = 0.04
+torque_curve = [[3000, 45], [5000, 52], [7000, 58], [9000, 62], [10500, 66], [12500, 58], [13500, 50]]
+
+[[engine]]
+id = "suzook-900"
+name = "Suzook 900 I4"
+cylinders = 4
+layout = "inline"
+redline_rpm = 12200
+idle_rpm = 1300
+inertia = 0.05
+torque_curve = [[3000, 70], [5000, 85], [7000, 95], [9000, 100], [10500, 95], [12000, 80], [12200, 76]]
+
+[[engine]]
+id = "twostroke-500"
+name = "Yamaka 500 Two-Stroke V4"
+cylinders = 4
+layout = "v"
+redline_rpm = 10500
+idle_rpm = 1500
+inertia = 0.035
+torque_curve = [[3500, 20], [5000, 30], [6500, 48], [8000, 63], [8500, 66], [9500, 62], [10500, 45]]
+
+[[engine]]
+id = "honka-250s"
+name = "Honka 250 Single"
+cylinders = 1
+layout = "inline"
+redline_rpm = 10500
+idle_rpm = 1800
+inertia = 0.03
+torque_curve = [[3000, 16], [5000, 22], [7000, 25], [8500, 22], [10000, 17], [10500, 14]]
+
+[[engine]]
+id = "honka-400s"
+name = "Honka 400 Single"
+cylinders = 1
+layout = "inline"
+redline_rpm = 8800
+idle_rpm = 1600
+inertia = 0.05
+torque_curve = [[3000, 28], [4500, 36], [6000, 41], [7500, 38], [8500, 30], [8800, 26]]
+
+[[engine]]
+id = "hardy-1340"
+name = "Hardy 1340 V-Twin"
+cylinders = 2
+layout = "v"
+redline_rpm = 5600
+idle_rpm = 900
+inertia = 0.35
+torque_curve = [[1000, 80], [2000, 98], [3000, 105], [4000, 100], [5000, 85], [5600, 70]]

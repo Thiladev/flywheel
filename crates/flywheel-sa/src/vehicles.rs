@@ -71,7 +71,8 @@ mod tests {
         let vehicles = Vehicles::load(None);
         for entry in vehicles.catalog().vehicles() {
             let tuning = vehicles.tuning_for(entry.model as i16).unwrap();
-            let (info, class) = if tuning.wheel_radius.is_some_and(|r| r < 0.32) {
+            // Only the bikes give the mass the simulation moves (the rider included).
+            let (info, class) = if tuning.mass.is_some() {
                 (hpv1000(), VehicleClass::Bike)
             } else {
                 (broadway(), VehicleClass::Car)

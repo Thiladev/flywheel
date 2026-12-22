@@ -1,4 +1,5 @@
 # What a kind of vehicle starts from. A vehicle names one, and what it sets itself wins.
+# A bike's mass is the bike and its rider: the game gives bikes 350 to 800 kg.
 
 [[archetype]]
 id = "muscle"
@@ -8,8 +9,11 @@ final_drive = 3.42
 
 [[archetype]]
 id = "family-sedan"
+engine = "bulick-3800"
 wheel_radius = 0.32
 [archetype.gearbox]
+forward = [2.92, 1.57, 1.00, 0.70]
+reverse = 2.38
 final_drive = 2.84
 
 [[archetype]]
@@ -33,5 +37,83 @@ final_drive = 4.1
 [[archetype]]
 id = "touring-bike"
 wheel_radius = 0.31
+mass = 385
 [archetype.gearbox]
-final_drive = 2.9
+final_drive = 5.0
+
+# ---- Batch 2: archetypes carry the engine and the ratios, so a vehicle is only a few lines ----
+
+[[archetype]]
+id = "american-sedan"
+engine = "bowtie-305"
+wheel_radius = 0.33
+[archetype.gearbox]
+forward = [3.06, 1.63, 1.00, 0.70]
+reverse = 2.29
+final_drive = 3.08
+
+[[archetype]]
+id = "american-coupe"
+engine = "bowtie-350"
+wheel_radius = 0.34
+[archetype.gearbox]
+forward = [2.52, 1.88, 1.46, 1.00]
+reverse = 2.59
+final_drive = 3.42
+
+[[archetype]]
+id = "compact-hatch"
+engine = "tidy-16"
+wheel_radius = 0.29
+[archetype.gearbox]
+forward = [3.58, 1.95, 1.28, 0.97, 0.78]
+reverse = 3.33
+final_drive = 3.94
+
+[[archetype]]
+id = "sport-turbo"
+engine = "subari-20t"
+wheel_radius = 0.32
+[archetype.gearbox]
+forward = [3.63, 2.19, 1.54, 1.21, 1.00]
+reverse = 3.5
+final_drive = 4.11
+
+[[archetype]]
+id = "suv-4wd"
+engine = "bowtie-350"
+wheel_radius = 0.38
+[archetype.gearbox]
+forward = [2.74, 1.57, 1.00, 0.71]
+reverse = 2.07
+final_drive = 4.10
+
+[[archetype]]
+id = "sport-bike"
+engine = "honka-600"
+wheel_radius = 0.31
+mass = 265
+[archetype.gearbox]
+forward = [2.62, 1.94, 1.56, 1.32, 1.14]
+reverse = 3.0
+final_drive = 6.0
+
+[[archetype]]
+id = "dirt-bike"
+engine = "honka-250s"
+wheel_radius = 0.34
+mass = 185
+[archetype.gearbox]
+forward = [2.50, 1.80, 1.35, 1.05, 0.85]
+reverse = 3.0
+final_drive = 7.5
+
+[[archetype]]
+id = "cruiser-bike"
+engine = "hardy-1340"
+wheel_radius = 0.34
+mass = 400
+[archetype.gearbox]
+forward = [3.38, 2.22, 1.57, 1.24, 1.00]
+reverse = 3.8
+final_drive = 3.3
