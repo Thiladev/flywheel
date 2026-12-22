@@ -25,6 +25,9 @@ pub mod stock_data;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod input;
 
+// The HUD, drawn on a canvas the plugin and the preview example provide.
+pub mod hud;
+
 // The logic of phase 4, tested on any host; only the Windows plugin uses it.
 pub mod derive;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -43,6 +46,8 @@ mod api;
 mod audio;
 #[cfg(all(windows, target_pointer_width = "32"))]
 mod devices;
+#[cfg(windows)]
+mod game_canvas;
 #[cfg(all(windows, target_pointer_width = "32"))]
 mod hooks;
 #[cfg(all(windows, target_pointer_width = "32"))]

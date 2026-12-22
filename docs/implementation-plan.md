@@ -278,7 +278,9 @@ Configuration therefore comes in three layers, each overriding the one before:
 - **Highway speed in the game.** A rear-drive car (the Uranus) still loses speed in the game above about 120 km/h; see the note in step 2.
 - **Reload while driving** (watch the files and apply changes at once), a vehicle choosing its gearbox type, clutch capacity and shift times per vehicle, and the 22 vehicles without an entry (step 2).
 
-### Phase 7: Engine sound
+### Phase 7: Engine sound (done)
+
+Marked done by the user. The plugin plays the pipe model (see "The sound now" below); what was not built is listed under "Left for later" after the physical turbo model. The history of the earlier attempts is kept for whoever picks up the recordings again.
 
 Two options; try the first, fall back to the second if it sounds bad:
 
@@ -331,12 +333,25 @@ Today's turbo is a fitted model: a boost level from 0 to 1 follows a target (thr
 - **Risk:** a real compressor map is not available for fictional engines, so the map is invented, the same guessing as the time constants but harder to see. Keep the parameter count small, keep the old traces as the check, and treat the model as worth having mainly for the sound and for a sensible default for turbo engines added later.
 - **Done when:** the three turbo engines behave like today's fitted numbers from the new parameters, a larger turbo in the data spools visibly later than a smaller one, and the drivetrain output has the shaft speed.
 
-### Phase 8: HUD
+#### Left for later
+
+- Starting and stalling sounds, exhaust crackle and pops on lift-off.
+- The turbo whistle and blow-off, with the physical turbo model above; supercharger and gear whine.
+- Stereo and distance, and the game's sound volume sliders (the level is fixed).
+- Loudness is uneven between layouts (a V-twin renders about three times as loud as a V6 or flat six).
+- Pipe lengths follow the layout and the redline only, not the engine; vehicles without an entry are always heard as inline engines.
+- The game's own engine recordings (`EngineVoices`) are built and not used.
+
+### Phase 8: HUD (done)
+
+Tried in the game and marked done by the user.
 
 - Tachometer, gear indicator, clutch and shift light. Drawn with an ImGui overlay (`hudhook`, after checking its 32-bit DX9 support) or the game's own 2D drawing.
 - Toggle and position in config.
 
 **Done when:** the HUD shows everything needed to drive a manual without guessing.
+
+**What was built.** It is drawn with the game's own 2D drawing (`CSprite2d::Draw2DPolygon` and `CFont`) from the `CHud::Draw` hook, so there is no new dependency and no DirectX hook. A dial has the revs with the redline, the gear, the speed and the kind of gearbox; five lights above it come on from 76 % of the redline and flash from 96 % and on the limiter; bars show the throttle and, for a gearbox with a clutch pedal, the clutch; messages (stalled, stall assist, a refused gear) are written over it. It hides with the game's own HUD (cutscenes, the menu option, mission scripts). `[hud]` in `FlywheelSA.toml` has `show`, `position`, `scale` and `text` (the old lines of numbers and controls, now off unless asked for). The code is `crates/flywheel-sa/src/hud/`, which draws on a `Canvas`; `game_canvas.rs` is the game's, and `cargo run -p flywheel-sa --example hud_preview -- <folder>` writes SVG pictures of it.
 
 ### Phase 9: Coverage and release
 

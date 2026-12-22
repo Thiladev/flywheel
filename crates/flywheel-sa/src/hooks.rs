@@ -7,6 +7,7 @@
 use std::{
     panic::{self, AssertUnwindSafe},
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Instant,
 };
 
 use flywheel_drivetrain::GearboxType;
@@ -17,6 +18,8 @@ use crate::{
     derive::{UNITS_TO_MS, class_for_vehicle_type},
     devices::Devices,
     game::{Transmission, Vehicle},
+    game_canvas::GameCanvas,
+    hud::{self, HudSettings},
     input::{self, Action, Bindings, DEFAULT_CONFIG, Mapper},
     session::{Controls, GAS_FLOOR, Response, Session, Sound},
     sound,
@@ -90,6 +93,7 @@ fn vehicles() -> &'static Vehicles {
 struct Input {
     devices: Devices,
     mapper: Mapper,
+    hud: HudSettings,
 }
 
 impl Input {
@@ -116,7 +120,8 @@ impl Input {
             None => DEFAULT_CONFIG.to_owned(),
         };
         let (bindings, warnings) = Bindings::parse(&text);
-        for warning in warnings {
+        let (hud, hud_warnings) = HudSettings::parse(&text);
+        for warning in warnings.into_iter().chain(hud_warnings) {
             tracing::warn!("{CONFIG_FILE}: {warning}");
         }
         tracing::info!(
@@ -134,6 +139,7 @@ impl Input {
         Self {
             devices: Devices::new(),
             mapper: Mapper::new(bindings),
+            hud,
         }
     }
 }
@@ -496,7 +502,7 @@ fn draw_overlay() {
         (player as usize, unsafe { (*player).model_index })
     };
 
-    let mut lines = {
+    let (mut lines, dashboard, settings) = {
         let mut flywheel = flywheel();
         let input_frame = {
             let input = flywheel.input.get_or_insert_with(Input::load);
@@ -546,6 +552,14 @@ fn draw_overlay() {
             flywheel.failed = None;
         }
 
+        let settings = flywheel
+            .input
+            .as_ref()
+            .map_or_else(HudSettings::default, |input| input.hud);
+        let dashboard = flywheel
+            .session
+            .as_ref()
+            .and_then(|active| active.session.dashboard());
         let driving = flywheel.session.as_ref().map(|active| {
             let mut lines = active.session.overlay();
             let model = active.session.gearbox();
@@ -579,7 +593,7 @@ fn draw_overlay() {
             }
             lines
         });
-        driving.unwrap_or_else(|| {
+        let lines = driving.unwrap_or_else(|| {
             let mut lines = Vec::new();
             if car != 0 {
                 lines.push(if flywheel.enabled {
@@ -589,7 +603,8 @@ fn draw_overlay() {
                 });
             }
             lines
-        })
+        });
+        (lines, dashboard, settings)
     };
 
     let (verdict, tracker_lines) = {
@@ -599,21 +614,36 @@ fn draw_overlay() {
     if let Some(verdict) = verdict {
         tracing::info!("{verdict}");
     }
-    // The stock observation fills the rest of the overlay when Flywheel is not driving.
-    if lines.len() <= 1 {
-        lines.extend(tracker_lines);
-    }
-
     // The game lays text out for 640x448 and stretches it to the real resolution.
     let (width, height) = api::screen_size();
     let (sx, sy) = (width / 640.0, height / 448.0);
-    api::font::print_lines(
-        &lines,
-        10.0 * sx,
-        100.0 * sy,
-        (0.4 * sx, 0.8 * sy),
-        15.0 * sy,
-    );
+    if settings.text {
+        // The stock observation fills the rest of the text when Flywheel is not driving.
+        if lines.len() <= 1 {
+            lines.extend(tracker_lines);
+        }
+        api::font::print_lines(
+            &lines,
+            10.0 * sx,
+            100.0 * sy,
+            (0.4 * sx, 0.8 * sy),
+            15.0 * sy,
+        );
+    }
+    if settings.show
+        && let Some(dashboard) = dashboard
+        && api::hud_visible()
+    {
+        static START: OnceLock<Instant> = OnceLock::new();
+        let seconds = START.get_or_init(Instant::now).elapsed().as_secs_f64();
+        hud::draw(
+            &mut GameCanvas,
+            &settings,
+            &dashboard,
+            (width, height),
+            seconds,
+        );
+    }
 }
 
 /// Whether the pedals of `car` follow the pad directly: Flywheel drives it, and the settings

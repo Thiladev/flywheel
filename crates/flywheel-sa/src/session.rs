@@ -10,6 +10,7 @@ use flywheel_drivetrain::{
 };
 
 use crate::derive::{UNITS_TO_MS, build_tuned};
+use crate::hud::Dashboard;
 use crate::stock::VehicleInfo;
 
 /// The largest air resistance a vehicle can plausibly have (the stock cars are around 0.002). A
@@ -398,6 +399,42 @@ impl Session {
         )]
     }
 
+    /// What the driver should know right now.
+    fn message(&self, output: &Output) -> Option<String> {
+        if !output.engine_running {
+            Some("STALLED: hold F8 to start".to_owned())
+        } else if self.pedals.assisting() {
+            Some("Stall assist: clutch held. Rev the engine to drive on".to_owned())
+        } else {
+            self.notice.as_ref().map(|(text, _)| text.clone())
+        }
+    }
+
+    /// What the HUD shows. `None` before the first frame.
+    pub fn dashboard(&self) -> Option<Dashboard> {
+        let output = self.last.as_ref()?;
+        let model = self.setup.gearbox;
+        Some(Dashboard {
+            rpm: if output.engine_running {
+                output.engine_rpm()
+            } else {
+                0.0
+            },
+            redline_rpm: self.setup.redline_rpm,
+            gear: model.gear_label(
+                output.target_gear,
+                output.range_limit,
+                self.setup.forward_gears,
+            ),
+            speed: self.speed * 3.6,
+            throttle: self.pedals.throttle(),
+            clutch: model.has_clutch_pedal().then(|| self.pedals.clutch()),
+            limiter: output.limiter_active,
+            gearbox: model.id().replace('_', " ").to_uppercase(),
+            message: self.message(output),
+        })
+    }
+
     /// Text for the overlay.
     pub fn overlay(&self) -> Vec<String> {
         let model = self.setup.gearbox;
@@ -442,13 +479,7 @@ impl Session {
                 ""
             },
         ));
-        if !output.engine_running {
-            lines.push("STALLED: hold F8 to start".to_owned());
-        } else if self.pedals.assisting() {
-            lines.push("Stall assist: clutch held. Rev the engine to drive on".to_owned());
-        } else if let Some((text, _)) = &self.notice {
-            lines.push(text.clone());
-        }
+        lines.extend(self.message(output));
         lines
     }
 
@@ -830,6 +861,23 @@ mod tests {
                 .any(|l| l.contains("hold the clutch"))
         );
         assert_eq!(world.session.output().target_gear, Gear::Neutral);
+    }
+
+    #[test]
+    fn the_dashboard_has_what_the_hud_shows() {
+        let mut world = World::new(&broadway(), VehicleClass::Car, 72.0);
+        assert_eq!(world.session.dashboard(), None);
+        world.frame();
+        let dashboard = world.session.dashboard().unwrap();
+        assert_eq!(dashboard.gearbox, "MANUAL");
+        assert!((dashboard.speed - 72.0).abs() < 2.0, "{}", dashboard.speed);
+        assert!(dashboard.redline_rpm > dashboard.rpm && dashboard.rpm > 0.0);
+        assert!(dashboard.clutch.is_some());
+        assert_eq!(dashboard.message, None);
+
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 0.0);
+        world.frame();
+        assert_eq!(world.session.dashboard().unwrap().clutch, None);
     }
 
     #[test]

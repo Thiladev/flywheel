@@ -335,6 +335,17 @@ joystick = 0
 # false: the game's own pedals (the brake key reverses the car when it is stopped).
 # An automatic always uses the game's own pedals.
 manual_pedals = true
+
+[hud]
+# The dials: the revs, gear, speed, pedals and shift lights. false turns them off.
+show = true
+# "bottom-right", "bottom-left", "top-right" or "top-left". The game's radar is bottom left and
+# its money and weapon top right.
+position = "bottom-right"
+# 1 is the ordinary size, from 0.5 to 3.
+scale = 1.0
+# true also writes the controls and the drivetrain's numbers as text on the left.
+text = false
 "##;
 
 impl Default for Bindings {
@@ -379,6 +390,10 @@ impl Bindings {
             }
         };
         for (key, value) in &table {
+            // `[hud]` is read by `HudSettings`.
+            if key == "hud" {
+                continue;
+            }
             if key != "input" {
                 warnings.push(format!("[{key}] is not a known section"));
             } else if let Some(input) = value.as_table() {

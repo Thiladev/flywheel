@@ -95,41 +95,143 @@ pub fn screen_size() -> (f32, f32) {
     }
 }
 
+/// Whether the game is showing its own HUD: not in a cutscene or other widescreen view, and not
+/// turned off in the options or by a mission script.
+pub fn hud_visible() -> bool {
+    /// `TheCamera.m_bWideScreenOn`.
+    const WIDESCREEN: usize = 0xB6F065;
+    /// `FrontEndMenuManager.m_bHudOn`.
+    const HUD_ON: usize = 0xBA6769;
+    /// `CTheScripts::bDisplayHud`.
+    const SCRIPT_DISPLAY_HUD: usize = 0xA444A0;
+    // SAFETY: byte-sized flags in the exe's data.
+    unsafe {
+        ptr::read(WIDESCREEN as *const u8) == 0
+            && ptr::read(HUD_ON as *const u8) != 0
+            && ptr::read(SCRIPT_DISPLAY_HUD as *const u8) != 0
+    }
+}
+
+/// Fills a four-sided shape whose corners (pixels) go around it, in the colour `r, g, b, a`.
+/// Only while the game is drawing its 2D, as in `CHud::Draw`.
+pub fn draw_quad(corners: [(f32, f32); 4], color: [u8; 4]) {
+    /// `CSprite2d::Draw2DPolygon`.
+    const DRAW_2D_POLYGON: usize = 0x7285B0;
+    type Draw = unsafe extern "C" fn(f32, f32, f32, f32, f32, f32, f32, f32, *const [u8; 4]);
+    let [a, mut b, c, mut d] = corners;
+    // The game draws the fan of its third, fourth, second and first points, which has to turn
+    // anticlockwise on the screen (a negative area, with y down) not to be culled.
+    let area: f32 = (0..4)
+        .map(|i| {
+            let ((x0, y0), (x1, y1)) = (corners[i], corners[(i + 1) % 4]);
+            x0 * y1 - x1 * y0
+        })
+        .sum();
+    if area > 0.0 {
+        core::mem::swap(&mut b, &mut d);
+    }
+    // SAFETY: cdecl, eight floats and a pointer to a `CRGBA` (bytes r, g, b, a), which lives
+    // until the call returns.
+    unsafe {
+        function::<Draw>(DRAW_2D_POLYGON)(d.0, d.1, c.0, c.1, a.0, a.1, b.0, b.1, &color);
+    }
+}
+
 /// `CFont`, the game's text renderer.
 pub mod font {
     use super::*;
 
     /// `eFontAlignment`.
+    const ALIGN_CENTRE: u8 = 0;
     const ALIGN_LEFT: u8 = 1;
-    /// `eFontStyle`: FONT_SUBTITLES.
-    const STYLE_SUBTITLES: i16 = 1;
+    const ALIGN_RIGHT: u8 = 2;
+    /// `eFontStyle`.
+    pub const SUBTITLES: i16 = 1;
+    pub const PRICEDOWN: i16 = 3;
 
-    /// Print lines of plain ASCII text top to bottom, starting at `x`, `y` (pixels).
-    /// `scale` is the glyph scale in pixels, `line_height` the step between lines.
-    /// Text must not contain `~`, which the game reads as a formatting code.
-    pub fn print_lines(lines: &[String], x: f32, y: f32, scale: (f32, f32), line_height: f32) {
+    /// Where the text is, against the position it is printed at.
+    #[derive(Clone, Copy)]
+    pub enum Align {
+        Left,
+        Centre,
+        Right,
+    }
+
+    /// How text looks.
+    #[derive(Clone, Copy)]
+    pub struct Style {
+        /// The glyph scale in pixels.
+        pub scale: (f32, f32),
+        /// `r, g, b, a`, outlined in black of the same opacity.
+        pub color: [u8; 4],
+        pub font: i16,
+        pub align: Align,
+    }
+
+    fn set(style: Style) {
+        let [r, g, b, a] = style.color;
+        let width = screen_size().0;
         // SAFETY: all of these are cdecl `CFont` functions with the signatures from plugin-sdk.
         unsafe {
-            function::<unsafe extern "C" fn(f32, f32)>(0x719380)(scale.0, scale.1); // SetScale
-            function::<unsafe extern "C" fn(u32)>(0x719430)(rgba(255, 255, 255, 255)); // SetColor
-            function::<unsafe extern "C" fn(u32)>(0x719510)(rgba(0, 0, 0, 255)); // SetDropColor
-            function::<unsafe extern "C" fn(i16)>(0x719490)(STYLE_SUBTITLES); // SetFontStyle
-            function::<unsafe extern "C" fn(f32)>(0x7194D0)(screen_size().0); // SetWrapx
+            function::<unsafe extern "C" fn(f32, f32)>(0x719380)(style.scale.0, style.scale.1); // SetScale
+            function::<unsafe extern "C" fn(u32)>(0x719430)(rgba(r, g, b, a)); // SetColor
+            function::<unsafe extern "C" fn(u32)>(0x719510)(rgba(0, 0, 0, a)); // SetDropColor
+            function::<unsafe extern "C" fn(i16)>(0x719490)(style.font); // SetFontStyle
+            function::<unsafe extern "C" fn(f32)>(0x7194D0)(width); // SetWrapx
+            function::<unsafe extern "C" fn(f32)>(0x7194E0)(width); // SetCentreSize
+            function::<unsafe extern "C" fn(f32)>(0x7194F0)(0.0); // SetRightJustifyWrap
             function::<unsafe extern "C" fn(i16)>(0x719590)(1); // SetEdge
             function::<unsafe extern "C" fn(bool)>(0x7195B0)(true); // SetProportional
             function::<unsafe extern "C" fn(bool, bool)>(0x7195C0)(false, false); // SetBackground
             function::<unsafe extern "C" fn(bool)>(0x719600)(false); // SetJustify
-            function::<unsafe extern "C" fn(u8)>(0x719610)(ALIGN_LEFT); // SetOrientation
-
-            let print = function::<unsafe extern "C" fn(f32, f32, *const c_char)>(0x71A700);
-            for (i, line) in lines.iter().enumerate() {
-                if let Ok(text) = CString::new(line.as_str()) {
-                    print(x, y + i as f32 * line_height, text.as_ptr());
-                }
-            }
-            // Draw what was just queued, now, while the 2D render state is set up.
-            function::<unsafe extern "C" fn()>(0x719840)(); // RenderFontBuffer
+            function::<unsafe extern "C" fn(u8)>(0x719610)(match style.align {
+                Align::Left => ALIGN_LEFT,
+                Align::Centre => ALIGN_CENTRE,
+                Align::Right => ALIGN_RIGHT,
+            }); // SetOrientation
         }
+    }
+
+    fn queue(text: &str, x: f32, y: f32) {
+        // The game reads `~` as a formatting code.
+        if let Ok(text) = CString::new(text.replace('~', "-")) {
+            // SAFETY: cdecl `CFont::PrintString` with a null-terminated string.
+            unsafe {
+                function::<unsafe extern "C" fn(f32, f32, *const c_char)>(0x71A700)(
+                    x,
+                    y,
+                    text.as_ptr(),
+                );
+            }
+        }
+    }
+
+    /// Draw what was queued, now, while the 2D render state is set up.
+    fn flush() {
+        // SAFETY: cdecl `CFont::RenderFontBuffer`.
+        unsafe { function::<unsafe extern "C" fn()>(0x719840)() }
+    }
+
+    /// Print one line of plain ASCII text at `x`, `y` (pixels, the top of the letters).
+    pub fn print(text: &str, x: f32, y: f32, style: Style) {
+        set(style);
+        queue(text, x, y);
+        flush();
+    }
+
+    /// Print lines of plain ASCII text top to bottom, starting at `x`, `y` (pixels).
+    /// `scale` is the glyph scale in pixels, `line_height` the step between lines.
+    pub fn print_lines(lines: &[String], x: f32, y: f32, scale: (f32, f32), line_height: f32) {
+        set(Style {
+            scale,
+            color: [255; 4],
+            font: SUBTITLES,
+            align: Align::Left,
+        });
+        for (i, line) in lines.iter().enumerate() {
+            queue(line, x, y + i as f32 * line_height);
+        }
+        flush();
     }
 
     /// A `CRGBA` as the game passes it by value: bytes r, g, b, a.
