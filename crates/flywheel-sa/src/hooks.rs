@@ -341,10 +341,12 @@ fn drive_with_flywheel(
         ) {
             Ok(session) => {
                 tracing::info!(
-                    "flywheel takes over vehicle {model} ({kind:?}, {gearbox:?}) at {:.0} km/h, engine {}, peak torque {:.0} Nm{}",
+                    "flywheel takes over vehicle {model} ({kind:?}, {gearbox:?}) at {:.0} km/h, engine {}, peak torque {:.0} Nm, game air resistance {:.5}{}",
                     speed * 3.6,
                     session.engine_name(),
                     session.peak_torque(),
+                    // SAFETY: `car` is the live player vehicle.
+                    unsafe { (*car).air_resistance },
                     if tuning.is_some() {
                         ""
                     } else {
@@ -368,10 +370,16 @@ fn drive_with_flywheel(
     let controls = flywheel.controls;
     flywheel.controls.shift = flywheel_drivetrain::ShiftRequest::None;
     let active = flywheel.session.as_mut()?;
-    let response =
-        active
-            .session
-            .drive(api::time_step(), gas, velocity, wheels_on_ground, &controls);
+    // SAFETY: `car` is the live player vehicle.
+    let air_resistance = unsafe { (*car).air_resistance };
+    let response = active.session.drive(
+        api::time_step(),
+        gas,
+        velocity,
+        wheels_on_ground,
+        air_resistance,
+        &controls,
+    );
     for line in &response.log {
         tracing::info!("{line}");
     }

@@ -73,8 +73,9 @@ of that kind. The peak torque of 21 of the 22 engines was checked against publis
 real engine each stands in for (spec sites and wikis, not manufacturer sheets, and ratings differ by
 market and by gross or net): most were within about 10 %, and five were corrected: the Lampone 5.7
 (580 Nm @ 5200), the Porsh 3.6 (330 Nm @ 5000), the Bow-Tie 305 (350 Nm @ 2400, fuel-injected era),
-the Bow-Tie 350 (peak moved to 3000 and the top end cut to the 1970s net rating of about 190 hp)
-and the Tidy 1.6 (peak moved to 5200). Not checked: the Honka 400 single (no source found) and
+the Bow-Tie 350 (peak 375 Nm moved to 3000 and the top end cut to the 1970s net rating of about
+190 hp; a restore to about 215 hp was tried and reverted, since only the 190 hp figure has a
+source and slower than stock is wanted) and the Tidy 1.6 (peak moved to 5200). Not checked: the Honka 400 single (no source found) and
 the Suzook 900 (no clear real engine; about 13 % above a 1993 CBR900RR). The Subari 2.0 turbo's
 350 Nm sits between a US WRX (294 Nm) and a JDM STI (373 to 422 Nm). Only the peak and the
 position of the peak were compared; the shape of each curve around it is still an estimate. The real-world pairings of the game's

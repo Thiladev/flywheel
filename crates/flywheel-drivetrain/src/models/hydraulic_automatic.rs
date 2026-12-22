@@ -10,16 +10,20 @@
 //! moving the lever to 3, 2 or 1, and those positions held the gear.
 
 use super::join_gear;
-use super::{Built, DriverInput, Fitting, GearboxModel, JOIN_STANDSTILL, LeverControl, Wants};
+use super::{
+    Built, DriverInput, Fitting, GearboxModel, JOIN_STANDSTILL, LeverControl, ManualPattern, Wants,
+};
 use crate::coupling::TorqueConverter;
 use crate::curve::Curve;
 use crate::error::ConfigError;
 use crate::gearbox::{
-    AutomaticGearbox, AutomaticSpec, Gear, GearRatios, LockupSpec, ManualKind, ShiftRequest,
+    Gear, GearRatios, HydraulicAutomaticGearbox, HydraulicAutomaticSpec, LockupSpec, ShiftRequest,
 };
 
 /// A change of range takes about this long, in seconds.
 const SHIFT_TIME: f64 = 0.3;
+/// The share of the pedal the engine keeps through a shift (ignition retard / throttle closing).
+const SHIFT_THROTTLE: f64 = 0.2;
 /// The converter holds the engine near this share of the redline with the vehicle still and the
 /// pedal down, and carries this share of the peak torque there (the proportions of the reference
 /// automatic of the scenario tests).
@@ -122,7 +126,8 @@ impl GearboxModel for HydraulicAutomatic {
             fitting.redline_rpm,
             fitting.torque_curve.clone(),
         );
-        let gearbox = AutomaticGearbox::new(fitting.ratios.clone(), spec)?.in_gear(gear)?;
+        let gearbox =
+            HydraulicAutomaticGearbox::new(fitting.ratios.clone(), spec)?.in_gear(gear)?;
         Ok(Built {
             coupling: Box::new(converter),
             gearbox: Box::new(gearbox),
@@ -190,7 +195,7 @@ impl GearboxModel for HydraulicAutomatic {
         }
     }
 
-    fn refusal(&self, _manual: ManualKind, _clutch: f64) -> &'static str {
+    fn refusal(&self, _pattern: &dyn ManualPattern, _clutch: f64) -> &'static str {
         "Stop before changing direction"
     }
 
@@ -206,7 +211,7 @@ impl GearboxModel for HydraulicAutomatic {
 }
 
 /// The shift schedule for these ratios and this engine.
-fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> AutomaticSpec {
+fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> HydraulicAutomaticSpec {
     let upshift_rpm = (
         UPSHIFT_SHARES.0 * redline_rpm,
         UPSHIFT_SHARES.1 * redline_rpm,
@@ -217,7 +222,7 @@ fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> Auto
         .map(|g| ratios.total(Gear::Forward(g)) / ratios.total(Gear::Forward(g + 1)))
         .fold(1.0, f64::max);
     let down = |share: f64, up: f64| (share * redline_rpm).min(up / largest_step / HUNTING_MARGIN);
-    AutomaticSpec {
+    HydraulicAutomaticSpec {
         upshift_rpm,
         downshift_rpm: (
             down(DOWNSHIFT_SHARES.0, upshift_rpm.0),
@@ -228,6 +233,7 @@ fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> Auto
         upshift_load_margin: LOAD_MARGIN,
         min_shift_interval: MIN_SHIFT_INTERVAL,
         shift_time: SHIFT_TIME,
+        shift_throttle: SHIFT_THROTTLE,
         lockup: Some(LockupSpec {
             min_gear: LOCKUP_MIN_GEAR.min(ratios.forward_gears()),
             min_input_rpm: LOCKUP_MIN_RPM_SHARE * redline_rpm,
@@ -243,6 +249,7 @@ fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> Auto
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::HPattern;
 
     fn driver(requested: ShiftRequest, gear: Gear, range: Option<u8>) -> DriverInput {
         DriverInput {
@@ -356,7 +363,7 @@ mod tests {
         assert!(spec.downshift_rpm.0 < 1100.0, "{spec:?}");
         assert!(spec.downshift_rpm.0 < spec.upshift_rpm.0);
         // The box accepts it: it can never hunt.
-        assert!(AutomaticGearbox::new(ratios, spec).is_ok());
+        assert!(HydraulicAutomaticGearbox::new(ratios, spec).is_ok());
     }
 
     #[test]
@@ -371,7 +378,7 @@ mod tests {
                     redline_rpm: 6500.0,
                     peak_torque: 200.0,
                     torque_curve: Curve::constant(150.0),
-                    manual: ManualKind::HPattern,
+                    pattern: &HPattern,
                 })
                 .unwrap()
         };

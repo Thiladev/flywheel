@@ -61,7 +61,10 @@ pub struct Vehicle {
     _pad2: [u8; 0x94 - 0x5C],
     /// `CPhysical::m_fVelocityFrequency`.
     pub velocity_frequency: f32,
-    _pad3: [u8; 0x384 - 0x98],
+    /// `CPhysical::m_fAirResistance`. For a vehicle the game slows the speed by the factor
+    /// `(1 - |speed| * air_resistance) ^ time_step` every frame (`CPhysical::ApplyAirResistance`).
+    pub air_resistance: f32,
+    _pad3: [u8; 0x384 - 0x9C],
     /// `CVehicle::m_pHandlingData`.
     pub handling: *mut HandlingData,
     _pad4: [u8; 0x428 - 0x388],
@@ -133,6 +136,7 @@ const _: () = {
     assert!(offset_of!(Vehicle, model_index) == 0x22);
     assert!(offset_of!(Vehicle, turn_speed_z) == 0x58);
     assert!(offset_of!(Vehicle, velocity_frequency) == 0x94);
+    assert!(offset_of!(Vehicle, air_resistance) == 0x98);
     assert!(offset_of!(Vehicle, handling) == 0x384);
     assert!(offset_of!(Vehicle, flags) == 0x428);
     assert!(offset_of!(Vehicle, steer_angle) == 0x494);

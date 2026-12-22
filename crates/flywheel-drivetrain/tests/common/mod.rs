@@ -55,7 +55,7 @@ pub fn manual_car() -> (Drivetrain, Car) {
     let mut drivetrain = Drivetrain::new(
         engine(),
         Clutch::new(350.0).unwrap(),
-        ManualGearbox::h_pattern(manual_ratios(), 0.2).unwrap(),
+        HPatternGearbox::new(manual_ratios(), 0.2).unwrap(),
         DriveLayout::Rear,
         vehicle_inertia(),
     )
@@ -70,7 +70,7 @@ pub fn manual_car_in(gear: Gear) -> (Drivetrain, Car) {
     let mut drivetrain = Drivetrain::new(
         engine(),
         Clutch::new(350.0).unwrap(),
-        ManualGearbox::h_pattern(manual_ratios(), 0.2)
+        HPatternGearbox::new(manual_ratios(), 0.2)
             .unwrap()
             .in_gear(gear)
             .unwrap(),
@@ -110,6 +110,12 @@ pub fn auto_car() -> (Drivetrain, Car) {
 /// (a little over the engine's peak) and is applied from third gear up, above 1800 rpm, with the
 /// pedal under 60 %; it lets go over 80 % below the top gear.
 pub fn auto_car_with(lockup: bool) -> (Drivetrain, Car) {
+    auto_car_shifting(lockup, 0.0, 1.0)
+}
+
+/// The automatic car with shifts that take `shift_time` seconds, and the share of the pedal the
+/// engine is given through each one.
+pub fn auto_car_shifting(lockup: bool, shift_time: f64, shift_throttle: f64) -> (Drivetrain, Car) {
     let converter = TorqueConverter::from_stall(190.0, 2800.0).unwrap();
     let converter = if lockup {
         converter.with_lockup(210.0).unwrap()
@@ -119,16 +125,17 @@ pub fn auto_car_with(lockup: bool) -> (Drivetrain, Car) {
     let mut drivetrain = Drivetrain::new(
         engine(),
         converter,
-        AutomaticGearbox::new(
+        HydraulicAutomaticGearbox::new(
             GearRatios::new([3.6, 2.1, 1.45, 1.0, 0.75], 3.5, 3.6, 0.9).unwrap(),
-            AutomaticSpec {
+            HydraulicAutomaticSpec {
                 upshift_rpm: (2200.0, 6200.0),
                 downshift_rpm: (1000.0, 3000.0),
                 engine_torque: engine_spec().torque_curve,
                 upshift_load_margin: 1.25,
                 pedal_exponent: 1.0,
                 min_shift_interval: 0.7,
-                shift_time: 0.0,
+                shift_time,
+                shift_throttle,
                 lockup: lockup.then_some(LockupSpec {
                     min_gear: 3,
                     min_input_rpm: 1800.0,

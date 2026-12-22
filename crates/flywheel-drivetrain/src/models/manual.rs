@@ -1,12 +1,28 @@
-//! A manual gearbox: a clutch pedal and a gear lever (an H-pattern or sequential).
+//! A manual gearbox: a clutch pedal and a gear lever. How the lever works (an H-pattern, a
+//! sequential) is a [`ManualPattern`], which the vehicle brings along.
 
 use super::{Built, DriverInput, Fitting, GearboxModel, LeverControl, join_gear};
 use crate::coupling::Clutch;
 use crate::error::ConfigError;
-use crate::gearbox::{CLUTCH_REQUIRED, Gear, ManualGearbox, ManualKind, ShiftRequest};
+use crate::gearbox::{Gear, GearRatios, Gearbox, ShiftRequest};
 
-const H_PATTERN_SHIFT_TIME: f64 = 0.2;
-const SEQUENTIAL_SHIFT_TIME: f64 = 0.12;
+/// How the lever of a manual gearbox works: which gearbox it makes, and what is said when it
+/// refuses a gear. One type for each ([`HPattern`](super::HPattern),
+/// [`Sequential`](super::Sequential)).
+pub trait ManualPattern: Sync {
+    /// A short name, for logs and tests.
+    fn id(&self) -> &'static str;
+
+    /// The gearbox, with the vehicle's ratios, in `gear`.
+    ///
+    /// # Errors
+    /// When the ratios cannot make a gearbox of this kind, or it has no such gear.
+    fn gearbox(&self, ratios: GearRatios, gear: Gear) -> Result<Box<dyn Gearbox>, ConfigError>;
+
+    /// What is said when the gearbox refuses a gear. `clutch` is the pedal, 0 to 1.
+    fn refusal(&self, clutch: f64) -> &'static str;
+}
+
 /// The clutch carries this many times the engine's peak torque.
 const CLUTCH_CAPACITY_SHARE: f64 = 1.8;
 
@@ -27,18 +43,10 @@ impl GearboxModel for Manual {
             fitting.redline_rpm,
         );
         let clutch = Clutch::new(CLUTCH_CAPACITY_SHARE * fitting.peak_torque)?;
-        let gearbox = match fitting.manual {
-            ManualKind::HPattern => {
-                ManualGearbox::h_pattern(fitting.ratios.clone(), H_PATTERN_SHIFT_TIME)
-            }
-            ManualKind::Sequential => {
-                ManualGearbox::sequential(fitting.ratios.clone(), SEQUENTIAL_SHIFT_TIME)
-            }
-        }?
-        .in_gear(gear)?;
+        let gearbox = fitting.pattern.gearbox(fitting.ratios.clone(), gear)?;
         Ok(Built {
             coupling: Box::new(clutch),
-            gearbox: Box::new(gearbox),
+            gearbox,
             gear,
         })
     }
@@ -64,12 +72,8 @@ impl GearboxModel for Manual {
         }
     }
 
-    fn refusal(&self, manual: ManualKind, clutch: f64) -> &'static str {
-        if manual == ManualKind::HPattern && clutch < CLUTCH_REQUIRED {
-            "Gear not selected: hold the clutch"
-        } else {
-            "Gear not available"
-        }
+    fn refusal(&self, pattern: &dyn ManualPattern, clutch: f64) -> &'static str {
+        pattern.refusal(clutch)
     }
 
     fn controls(&self) -> &'static [(&'static str, &'static [LeverControl])] {
@@ -87,7 +91,7 @@ impl GearboxModel for Manual {
 mod tests {
     use super::*;
     use crate::curve::Curve;
-    use crate::gearbox::GearRatios;
+    use crate::models::{HPattern, Sequential};
 
     #[test]
     fn the_drivers_request_goes_through_untouched() {
@@ -110,22 +114,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_gear_blames_the_clutch_only_on_an_h_pattern_that_was_not_pressed() {
-        assert_eq!(
-            Manual.refusal(ManualKind::HPattern, 0.2),
-            "Gear not selected: hold the clutch"
-        );
-        assert_eq!(
-            Manual.refusal(ManualKind::HPattern, 1.0),
-            "Gear not available"
-        );
-        assert_eq!(
-            Manual.refusal(ManualKind::Sequential, 0.0),
-            "Gear not available"
-        );
-    }
-
-    #[test]
     fn gears_are_marked_plainly() {
         assert_eq!(Manual.gear_label(Gear::Forward(3), None, 5), "3");
         assert_eq!(Manual.gear_label(Gear::Reverse, None, 5), "R");
@@ -135,7 +123,7 @@ mod tests {
     #[test]
     fn it_builds_either_pattern_with_a_clutch() {
         let ratios = GearRatios::new([3.5, 2.0, 1.4, 1.0], 3.2, 4.0, 0.95).unwrap();
-        for manual in [ManualKind::HPattern, ManualKind::Sequential] {
+        for pattern in [&HPattern as &dyn ManualPattern, &Sequential] {
             let built = Manual
                 .build(&Fitting {
                     ratios: &ratios,
@@ -144,7 +132,7 @@ mod tests {
                     redline_rpm: 6500.0,
                     peak_torque: 200.0,
                     torque_curve: Curve::constant(150.0),
-                    manual,
+                    pattern,
                 })
                 .unwrap();
             assert!(built.coupling.lockable() && !built.coupling.always_locked());

@@ -59,12 +59,13 @@ pub use differential::DriveLayout;
 pub use drivetrain::{Drivetrain, Input, MAX_FRAME_TIME, MAX_SUBSTEP, Output};
 pub use error::ConfigError;
 pub use gearbox::{
-    AutomaticGearbox, AutomaticSpec, Gear, GearRatios, Gearbox, GearboxInput, LockupSpec,
-    ManualGearbox, ManualKind, ShiftOutcome, ShiftRequest, SingleSpeedGearbox,
+    Gear, GearRatios, Gearbox, GearboxInput, HPatternGearbox, HydraulicAutomaticGearbox,
+    HydraulicAutomaticSpec, LockupSpec, SequentialGearbox, ShiftOutcome, ShiftRequest,
+    SingleSpeedGearbox,
 };
 pub use models::{
     Built, DriverInput, Fitting, GearboxModel, GearboxType, JOIN_MAX_SHARE, JOIN_STANDSTILL,
-    LeverControl, Wants,
+    LeverControl, ManualPattern, Wants,
 };
 pub use pedals::{ClutchInput, Pedals};
 pub use power::{

@@ -12,6 +12,9 @@ use flywheel_drivetrain::{
 use crate::derive::{UNITS_TO_MS, build_tuned};
 use crate::stock::VehicleInfo;
 
+/// The largest air resistance a vehicle can plausibly have (the stock cars are around 0.002). A
+/// value outside 0 to this is not read as air resistance, and nothing is given back for it.
+const MAX_AIR_RESISTANCE: f32 = 0.01;
 /// The most velocity change one call may return, per driven wheel (game units per frame). It is
 /// far above anything real; it only stops a bug from launching the car.
 const MAX_RETURNED: f64 = 0.02;
@@ -200,14 +203,16 @@ impl Session {
     /// One call of `CalculateDriveAcceleration`.
     ///
     /// `time_step` is the game's frame time (1.0 is 1/50 s), `gas` the gas pedal (negative to
-    /// reverse), `velocity` the forward speed in game units and `wheels_on_ground` the number of
-    /// driven wheels in contact with the road.
+    /// reverse), `velocity` the forward speed in game units, `wheels_on_ground` the number of
+    /// driven wheels in contact with the road and `air_resistance` the vehicle's own
+    /// (`CPhysical::m_fAirResistance`), whose slowing the thrust makes up for.
     pub fn drive(
         &mut self,
         time_step: f32,
         gas: f32,
         velocity: f32,
         wheels_on_ground: u8,
+        air_resistance: f32,
         controls: &Controls,
     ) -> Response {
         let dt = f64::from(time_step) / UNITS_TO_MS;
@@ -298,6 +303,10 @@ impl Session {
             VehicleClass::Bike => 1.0,
             VehicleClass::Car => f64::from(wheels_on_ground.max(1)),
         };
+        // The game slows the vehicle by its own air resistance after this thrust. The simulation
+        // has its own drag, fitted to the stock top speed, so the game's is given back.
+        let given_back = air_resistance_loss(velocity, air_resistance, time_step);
+        let delta_v = delta_v + given_back;
         let returned = if delta_v.is_finite() {
             (delta_v / wheels).clamp(-MAX_RETURNED, MAX_RETURNED)
         } else {
@@ -309,7 +318,10 @@ impl Session {
         } else {
             wheels
         };
-        self.previous = Some((velocity_units, returned * wheels_pushing));
+        // What the log compares the game's next speed against is the thrust the simulation wanted,
+        // so the share that only makes up for the game's own air resistance is left out: the
+        // residual is then about zero when the give-back matches what the game takes.
+        self.previous = Some((velocity_units, returned * wheels_pushing - given_back));
 
         self.watch(&output, dt);
         let gear_byte = match output.target_gear {
@@ -337,7 +349,7 @@ impl Session {
             let text = self
                 .setup
                 .gearbox
-                .refusal(self.setup.manual, self.pedals.clutch());
+                .refusal(self.setup.pattern, self.pedals.clutch());
             self.notice = Some((text.to_owned(), NOTICE_SECONDS));
         }
         if self.was_running && !output.engine_running {
@@ -440,6 +452,21 @@ impl Session {
     }
 }
 
+/// The velocity (game units, signed like `velocity`) the game takes off a vehicle in one frame
+/// with its air resistance: `CPhysical::ApplyAirResistance` multiplies the speed by
+/// `(1 - |speed| * air_resistance) ^ time_step`.
+fn air_resistance_loss(velocity: f32, air_resistance: f32, time_step: f32) -> f64 {
+    if !(air_resistance > 0.0 && air_resistance <= MAX_AIR_RESISTANCE)
+        || !velocity.is_finite()
+        || !(time_step > 0.0 && time_step.is_finite())
+    {
+        return 0.0;
+    }
+    let speed = f64::from(velocity.abs());
+    let factor = (1.0 - speed * f64::from(air_resistance)).clamp(0.0, 1.0);
+    f64::from(velocity.signum()) * speed * (1.0 - factor.powf(f64::from(time_step)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,6 +488,10 @@ mod tests {
         last: Response,
         /// Extra slowing the game adds that the simulation did not ask for, m/s2.
         extra_decel: f32,
+        /// The vehicle's air resistance, which the game applies every frame.
+        air_resistance: f32,
+        /// Whether the plugin is told the air resistance (it always is, in the game).
+        told_air_resistance: bool,
     }
 
     impl World {
@@ -492,14 +523,28 @@ mod tests {
                     log: Vec::new(),
                 },
                 extra_decel: 0.0,
+                air_resistance: 0.0,
+                told_air_resistance: true,
             }
         }
 
         fn frame(&mut self) {
-            let response =
-                self.session
-                    .drive(STEP, self.gas, self.velocity, self.wheels, &self.controls);
+            let response = self.session.drive(
+                STEP,
+                self.gas,
+                self.velocity,
+                self.wheels,
+                if self.told_air_resistance {
+                    self.air_resistance
+                } else {
+                    0.0
+                },
+                &self.controls,
+            );
             self.velocity += response.returned * f32::from(self.wheels);
+            // What `CPhysical::ApplyAirResistance` does to a vehicle.
+            let factor = (1.0 - self.velocity.abs() * self.air_resistance).max(0.0);
+            self.velocity *= factor.powf(STEP);
             if self.velocity > 0.0 {
                 let slowing = self.extra_decel * STEP / (UNITS_TO_MS * UNITS_TO_MS) as f32;
                 self.velocity = (self.velocity - slowing).max(0.0);
@@ -629,6 +674,44 @@ mod tests {
     }
 
     #[test]
+    fn the_games_air_resistance_is_given_back_so_the_car_goes_as_simulated() {
+        let info = broadway();
+        let speed_after = |air_resistance: f32, told: bool| {
+            let mut world = World::automatic(&info, VehicleClass::Car, 0.0);
+            world.air_resistance = air_resistance;
+            world.told_air_resistance = told;
+            world.gas = 1.0;
+            world.run(14.0);
+            world.kmh()
+        };
+        let simulated = speed_after(0.0, true);
+        let compensated = speed_after(0.0014, true);
+        let ignored = speed_after(0.0014, false);
+        assert!(simulated > 60.0, "{simulated}");
+        // Told about it, the plugin makes the game's drag disappear (to a fraction of a km/h)...
+        assert!(
+            (compensated - simulated).abs() < 1.5,
+            "{simulated} {compensated}"
+        );
+        // ...and not told, the car is much slower than the simulation says it should be.
+        assert!(ignored < simulated - 6.0, "{simulated} {ignored}");
+    }
+
+    #[test]
+    fn an_air_resistance_that_cannot_be_right_is_not_given_back() {
+        for bad in [-0.002, 0.0, 0.05, 1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(air_resistance_loss(0.5, bad, 0.83), 0.0, "{bad}");
+        }
+        assert_eq!(air_resistance_loss(f32::NAN, 0.002, 0.83), 0.0);
+        assert_eq!(air_resistance_loss(0.5, 0.002, 0.0), 0.0);
+        // A moving vehicle loses speed in the direction it moves, and a standing one nothing.
+        let ahead = air_resistance_loss(0.5, 0.002, 1.0);
+        assert!((ahead - 0.5 * 0.5 * 0.002).abs() < 1e-9, "{ahead}");
+        assert_eq!(air_resistance_loss(-0.5, 0.002, 1.0), -ahead);
+        assert_eq!(air_resistance_loss(0.0, 0.002, 1.0), 0.0);
+    }
+
+    #[test]
     fn the_returned_thrust_is_shared_between_the_driven_wheels_in_contact() {
         let info = broadway();
         let drive = |wheels: u8| {
@@ -636,7 +719,7 @@ mod tests {
                 Session::new(&info, VehicleClass::Car, 20.0, GearboxType::MANUAL).unwrap();
             let mut response = None;
             for _ in 0..30 {
-                response = Some(session.drive(STEP, 1.0, 0.4, wheels, &Controls::default()));
+                response = Some(session.drive(STEP, 1.0, 0.4, wheels, 0.0, &Controls::default()));
             }
             f64::from(response.unwrap().returned)
         };
@@ -654,7 +737,7 @@ mod tests {
                 Session::new(&info, VehicleClass::Bike, 20.0, GearboxType::MANUAL).unwrap();
             let mut response = None;
             for _ in 0..30 {
-                response = Some(session.drive(STEP, 1.0, 0.4, wheels, &Controls::default()));
+                response = Some(session.drive(STEP, 1.0, 0.4, wheels, 0.0, &Controls::default()));
             }
             f64::from(response.unwrap().returned)
         };
@@ -817,23 +900,24 @@ mod tests {
                 ..Controls::default()
             };
             for _ in 0..(0.3 * fps) as usize {
-                session.drive(step, 0.0, velocity, 2, &controls(true));
+                session.drive(step, 0.0, velocity, 2, 0.0, &controls(true));
             }
             session.drive(
                 step,
                 0.0,
                 velocity,
                 2,
+                0.0,
                 &Controls {
                     shift: ShiftRequest::Gear(Gear::Forward(1)),
                     ..controls(true)
                 },
             );
             for _ in 0..(0.3 * fps) as usize {
-                session.drive(step, 0.0, velocity, 2, &controls(true));
+                session.drive(step, 0.0, velocity, 2, 0.0, &controls(true));
             }
             for _ in 0..(3.0 * fps) as usize {
-                let response = session.drive(step, 1.0, velocity, 2, &controls(false));
+                let response = session.drive(step, 1.0, velocity, 2, 0.0, &controls(false));
                 velocity += response.returned * 2.0;
             }
             f64::from(velocity) * UNITS_TO_MS * 3.6
@@ -857,7 +941,7 @@ mod tests {
             (0.8, 1.0, f32::INFINITY),
             (500.0, 1.0, 0.0),
         ] {
-            let response = session.drive(step, gas, velocity, 2, &Controls::default());
+            let response = session.drive(step, gas, velocity, 2, 0.0, &Controls::default());
             assert!(response.returned.is_finite(), "{step} {gas} {velocity}");
             assert!(f64::from(response.returned.abs()) <= MAX_RETURNED);
         }

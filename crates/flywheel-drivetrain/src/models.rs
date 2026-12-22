@@ -15,11 +15,17 @@ use std::ops::Deref;
 use crate::coupling::Coupling;
 use crate::curve::Curve;
 use crate::error::ConfigError;
-use crate::gearbox::{Gear, GearRatios, Gearbox, ManualKind, ShiftRequest};
+use crate::gearbox::{Gear, GearRatios, Gearbox, ShiftRequest};
 use crate::units::rad_s_to_rpm;
 
+mod h_pattern;
 mod hydraulic_automatic;
 mod manual;
+mod sequential;
+
+pub use h_pattern::HPattern;
+pub use manual::ManualPattern;
+pub use sequential::Sequential;
 
 /// A vehicle moving slower than this (m/s) is treated as stopped when it is joined.
 pub const JOIN_STANDSTILL: f64 = 1.5;
@@ -41,8 +47,8 @@ pub struct Fitting<'a> {
     pub peak_torque: f64,
     /// The engine's full-throttle torque against rpm.
     pub torque_curve: Curve,
-    /// How a manual gearbox is worked here: an H-pattern or sequential.
-    pub manual: ManualKind,
+    /// How a manual gearbox's lever works here.
+    pub pattern: &'a dyn ManualPattern,
 }
 
 /// The coupling and gearbox a model built, and the gear the vehicle was joined in.
@@ -119,7 +125,7 @@ pub trait GearboxModel: Sync {
     fn gear_label(&self, gear: Gear, range: Option<u8>, forward_gears: u8) -> String;
 
     /// What is said when the gearbox refuses a request. `clutch` is the pedal, 0 to 1.
-    fn refusal(&self, manual: ManualKind, clutch: f64) -> &'static str;
+    fn refusal(&self, pattern: &dyn ManualPattern, clutch: f64) -> &'static str;
 
     /// The controls this kind uses, each group with a name for help text.
     fn controls(&self) -> &'static [(&'static str, &'static [LeverControl])];

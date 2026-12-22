@@ -15,7 +15,7 @@ fn a_stopped_engine_stays_stopped_and_the_starter_starts_it() {
     let mut cold = Drivetrain::new(
         engine(),
         Clutch::new(350.0).unwrap(),
-        ManualGearbox::h_pattern(manual_ratios(), 0.2).unwrap(),
+        HPatternGearbox::new(manual_ratios(), 0.2).unwrap(),
         DriveLayout::Rear,
         vehicle_inertia(),
     )
@@ -796,7 +796,7 @@ fn all_wheel_drive_splits_the_torque_between_axles() {
     let mut drivetrain = Drivetrain::new(
         engine(),
         Clutch::new(350.0).unwrap(),
-        ManualGearbox::h_pattern(manual_ratios(), 0.2)
+        HPatternGearbox::new(manual_ratios(), 0.2)
             .unwrap()
             .in_gear(Gear::Forward(2))
             .unwrap(),
@@ -992,7 +992,7 @@ fn turbo_car_at(gear: Gear, rpm: f64) -> (Drivetrain, Car) {
     let mut drivetrain = Drivetrain::new(
         Engine::new(spec).unwrap(),
         Clutch::new(350.0).unwrap(),
-        ManualGearbox::h_pattern(manual_ratios(), 0.2)
+        HPatternGearbox::new(manual_ratios(), 0.2)
             .unwrap()
             .in_gear(gear)
             .unwrap(),
@@ -1047,4 +1047,82 @@ fn pressing_the_clutch_for_a_shift_with_the_pedal_down_loses_the_boost() {
     };
     let after = run(&mut drivetrain, &mut car, 0.6, clutch_down);
     assert!(after.boost < 0.5, "{}", after.boost);
+}
+
+/// Flat out from a standstill for 12 seconds in an automatic whose shifts take 0.3 s: how many
+/// frames the limiter cut the engine, the least torque on the wheels while a shift was under way
+/// (as a share of the torque the frame before it began), and the speed reached.
+struct Pull {
+    limiter_cuts: usize,
+    shifts: usize,
+    least_torque_share: f64,
+    kmh: f64,
+}
+
+fn pull_away_through_shifts(shift_throttle: f64) -> Pull {
+    let (mut drivetrain, mut car) = auto_car_shifting(false, 0.3, shift_throttle);
+    drive(&mut drivetrain, &mut car);
+    let mut pull = Pull {
+        limiter_cuts: 0,
+        shifts: 0,
+        least_torque_share: f64::INFINITY,
+        kmh: 0.0,
+    };
+    let mut before = 0.0;
+    let mut was_shifting = false;
+    for _ in 0..(12.0 / FRAME) as usize {
+        let output = car.frame(&mut drivetrain, FRAME, throttle(1.0));
+        let shifting = output.target_gear != output.gear;
+        if shifting {
+            if !was_shifting {
+                pull.shifts += 1;
+            }
+            if before > 500.0 {
+                pull.least_torque_share = pull.least_torque_share.min(output.wheel_torque / before);
+            }
+            pull.limiter_cuts += usize::from(output.limiter_active);
+        } else {
+            before = output.wheel_torque;
+        }
+        was_shifting = shifting;
+    }
+    pull.kmh = car.kmh();
+    pull
+}
+
+#[test]
+fn the_engine_does_not_run_up_to_the_limiter_through_a_shift_at_full_throttle() {
+    for shift_throttle in [1.0, 0.5] {
+        let pull = pull_away_through_shifts(shift_throttle);
+        assert!(pull.shifts >= 2, "only {} shifts", pull.shifts);
+        assert_eq!(
+            pull.limiter_cuts, 0,
+            "the limiter cut {} frames in shifts (pedal share {shift_throttle})",
+            pull.limiter_cuts
+        );
+    }
+}
+
+#[test]
+fn an_automatic_keeps_driving_the_wheels_through_a_shift() {
+    // Clutches swap over instead of one opening: there is no moment with nothing on the wheels.
+    let pull = pull_away_through_shifts(0.5);
+    assert!(pull.shifts >= 2, "only {} shifts", pull.shifts);
+    assert!(
+        pull.least_torque_share > 0.25,
+        "the wheels fell to {:.0} % of the torque before the shift",
+        pull.least_torque_share * 100.0
+    );
+}
+
+#[test]
+fn taking_power_off_through_an_upshift_costs_little_speed() {
+    let free = pull_away_through_shifts(1.0);
+    let managed = pull_away_through_shifts(0.5);
+    assert!(
+        (free.kmh - managed.kmh).abs() < 6.0,
+        "free {:.1} km/h, managed {:.1} km/h",
+        free.kmh,
+        managed.kmh
+    );
 }

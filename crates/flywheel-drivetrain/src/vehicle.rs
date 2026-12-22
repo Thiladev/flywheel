@@ -14,8 +14,9 @@ use crate::curve::Curve;
 use crate::differential::DriveLayout;
 use crate::drivetrain::Drivetrain;
 use crate::error::{ConfigError, ensure, positive};
-use crate::gearbox::{Gear, GearRatios, ManualKind};
+use crate::gearbox::{Gear, GearRatios};
 use crate::models::{Fitting, GearboxType, JOIN_MAX_SHARE};
+use crate::models::{HPattern, ManualPattern, Sequential};
 use crate::power::{Engine, EngineSpec, Turbo};
 use crate::units::{rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
 
@@ -31,12 +32,12 @@ pub enum VehicleClass {
 }
 
 impl VehicleClass {
-    /// How a manual gearbox is worked on this kind of vehicle.
+    /// How a manual gearbox's lever works on this kind of vehicle.
     #[must_use]
-    pub fn manual_kind(self) -> ManualKind {
+    pub fn manual_pattern(self) -> &'static dyn ManualPattern {
         match self {
-            Self::Car => ManualKind::HPattern,
-            Self::Bike => ManualKind::Sequential,
+            Self::Car => &HPattern,
+            Self::Bike => &Sequential,
         }
     }
 }
@@ -408,8 +409,8 @@ pub struct Vehicle {
     pub cylinders: u32,
     pub forward_gears: u8,
     pub gearbox: GearboxType,
-    /// How a manual gearbox is worked on this vehicle.
-    pub manual: ManualKind,
+    /// How a manual gearbox's lever works on this vehicle.
+    pub pattern: &'static dyn ManualPattern,
     pub peak_torque: f64,
     /// The engine's name.
     pub engine_name: String,
@@ -481,7 +482,7 @@ impl Vehicle {
 
         // The model builds the coupling and gearbox, and joins the vehicle in the gear that
         // suits its speed.
-        let manual = params.class.manual_kind();
+        let pattern = params.class.manual_pattern();
         let built = gearbox.build(&Fitting {
             ratios: &params.ratios,
             speed,
@@ -489,7 +490,7 @@ impl Vehicle {
             redline_rpm,
             peak_torque: peak,
             torque_curve: curve,
-            manual,
+            pattern,
         })?;
         let gear = built.gear;
         let mut drivetrain = Drivetrain::new(
@@ -519,7 +520,7 @@ impl Vehicle {
             cylinders: engine_def.cylinders,
             forward_gears: params.ratios.forward_gears(),
             gearbox,
-            manual,
+            pattern,
             peak_torque: peak,
             engine_name: engine_def.name.clone(),
             drag: params.drag,
@@ -568,7 +569,7 @@ mod tests {
         for gearbox in GearboxType::ALL {
             let vehicle = Vehicle::build(&spec(), 0.0, gearbox).unwrap();
             assert_eq!(vehicle.forward_gears, 4);
-            assert_eq!(vehicle.manual, ManualKind::HPattern);
+            assert_eq!(vehicle.pattern.id(), "h_pattern");
             assert!(vehicle.peak_torque > 0.0);
         }
     }
@@ -582,7 +583,7 @@ mod tests {
         };
         let bike = Vehicle::build(&bike, 0.0, GearboxType::MANUAL).unwrap();
         let car = Vehicle::build(&spec(), 0.0, GearboxType::MANUAL).unwrap();
-        assert_eq!(bike.manual, ManualKind::Sequential);
+        assert_eq!(bike.pattern.id(), "sequential");
         assert!(bike.redline_rpm > car.redline_rpm);
     }
 

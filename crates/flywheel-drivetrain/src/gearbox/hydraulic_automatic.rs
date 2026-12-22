@@ -1,337 +1,11 @@
-//! Gearboxes: ratios, reverse, neutral, final drive and efficiency, behind one interface with four
-//! variants: manual (H-pattern), sequential, automatic and single-speed.
+//! A hydraulic automatic gearbox: a shift schedule on the speed of the input shaft against the
+//! pedal, a load check, a range lever, and a lock-up clutch for the torque converter.
 
+use super::selector::Selector;
+use super::{Gear, GearRatios, Gearbox, GearboxInput, ShiftOutcome, ShiftRequest};
 use crate::curve::Curve;
 use crate::error::{ConfigError, ensure, positive};
 use crate::units::rad_s_to_rpm;
-
-/// A gear the box can be in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Gear {
-    /// Reverse.
-    Reverse,
-    /// Neutral: no connection to the wheels.
-    Neutral,
-    /// A forward gear, counted from 1.
-    Forward(u8),
-}
-
-/// What the driver asks of the gearbox. It is a one-shot request: pass it for one frame only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ShiftRequest {
-    /// No request.
-    #[default]
-    None,
-    /// Go to this gear (H-pattern), or select this range. An automatic has reverse, neutral and
-    /// one range per forward gear: the highest gear it may use. The top one (any gear number up
-    /// to 255 selects it) is drive and the lower ones hold a gear for engine braking. A
-    /// single-speed box takes reverse, neutral, or any forward gear for drive.
-    Gear(Gear),
-    /// One gear up, in the order reverse, neutral, 1, 2, 3...
-    Up,
-    /// One gear down.
-    Down,
-}
-
-/// What came of a [`ShiftRequest`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ShiftOutcome {
-    /// Nothing was asked, or the gearbox is already there.
-    #[default]
-    None,
-    /// The shift began.
-    Started,
-    /// The gearbox refused: the clutch was not pressed, a shift was still going, the gear does not
-    /// exist, or the request does not apply to this kind of gearbox. A game can play a grinding
-    /// noise.
-    Rejected,
-}
-
-/// The gear ratios of a gearbox and what follows it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GearRatios {
-    forward: Vec<f64>,
-    reverse: f64,
-    final_drive: f64,
-    efficiency: f64,
-}
-
-impl GearRatios {
-    /// Ratios from the engine side to the wheels. `forward` lists first gear first; all ratios are
-    /// positive numbers (the sign of reverse is handled for you).
-    ///
-    /// `efficiency` (0 to 1] is the fraction of power that survives the gearbox and final drive.
-    ///
-    /// # Errors
-    /// When there is no forward gear, more than 255, or a ratio or the efficiency is out of range.
-    pub fn new(
-        forward: impl Into<Vec<f64>>,
-        reverse: f64,
-        final_drive: f64,
-        efficiency: f64,
-    ) -> Result<Self, ConfigError> {
-        let forward = forward.into();
-        ensure(
-            !forward.is_empty(),
-            "a gearbox needs at least one forward gear",
-        )?;
-        ensure(
-            forward.len() <= 255,
-            "a gearbox has at most 255 forward gears",
-        )?;
-        ensure(
-            forward.iter().all(|&r| positive(r)),
-            "gear ratios must be positive",
-        )?;
-        ensure(positive(reverse), "the reverse ratio must be positive")?;
-        ensure(positive(final_drive), "the final drive must be positive")?;
-        ensure(
-            positive(efficiency) && efficiency <= 1.0,
-            "efficiency must be in (0, 1]",
-        )?;
-        Ok(Self {
-            forward,
-            reverse,
-            final_drive,
-            efficiency,
-        })
-    }
-
-    /// Number of forward gears.
-    #[must_use]
-    pub fn forward_gears(&self) -> u8 {
-        // `new` guarantees at most 255.
-        u8::try_from(self.forward.len()).unwrap_or(u8::MAX)
-    }
-
-    /// The overall ratio engine speed / wheel speed in `gear`, signed: negative in reverse, zero in
-    /// neutral (and for a forward gear that does not exist).
-    #[must_use]
-    pub fn total(&self, gear: Gear) -> f64 {
-        match gear {
-            Gear::Reverse => -self.reverse * self.final_drive,
-            Gear::Neutral => 0.0,
-            Gear::Forward(n) => usize::from(n)
-                .checked_sub(1)
-                .and_then(|index| self.forward.get(index))
-                .map_or(0.0, |ratio| ratio * self.final_drive),
-        }
-    }
-
-    /// Whether the box has `gear`.
-    #[must_use]
-    pub fn has(&self, gear: Gear) -> bool {
-        match gear {
-            Gear::Reverse | Gear::Neutral => true,
-            Gear::Forward(n) => (1..=self.forward_gears()).contains(&n),
-        }
-    }
-
-    /// Efficiency of the gearbox and final drive, (0, 1].
-    #[must_use]
-    pub fn efficiency(&self) -> f64 {
-        self.efficiency
-    }
-}
-
-/// What a gearbox looks at each sub-step.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct GearboxInput {
-    /// The driver's one-shot request.
-    pub shift: ShiftRequest,
-    /// Clutch pedal, 0 released to 1 pressed.
-    pub clutch: f64,
-    /// Throttle pedal, 0 to 1.
-    pub throttle: f64,
-    /// Engine speed, rad/s.
-    pub engine_speed: f64,
-    /// Driven wheel speed, rad/s, forward positive.
-    pub wheel_speed: f64,
-    /// Estimated torque the road puts against the driven wheels (slope, drag, brakes), N·m,
-    /// positive when it resists forward motion. Smoothed over about half a second.
-    pub road_load: f64,
-}
-
-/// A gearbox. `Send` so a drivetrain can sit in a static behind a mutex.
-pub trait Gearbox: Send {
-    /// The gear the box is in. Neutral while a shift is under way.
-    fn gear(&self) -> Gear;
-
-    /// The gear being shifted into, or the current gear when no shift is under way.
-    fn target(&self) -> Gear;
-
-    /// True while a shift is under way (the box is momentarily in neutral).
-    fn shifting(&self) -> bool {
-        self.target() != self.gear()
-    }
-
-    /// Overall ratio engine speed / wheel speed, signed (negative in reverse, zero in neutral),
-    /// final drive included.
-    fn ratio(&self) -> f64;
-
-    /// Fraction of power that survives the gearbox and final drive, (0, 1].
-    fn efficiency(&self) -> f64;
-
-    /// The highest forward gear the box may use, for a box with a range selector (the 3, 2 and 1
-    /// positions of an automatic's lever). `None` for a box that has no such thing.
-    fn range_limit(&self) -> Option<u8> {
-        None
-    }
-
-    /// How far the box has applied the lock-up clutch of a torque converter, 0 (open) to 1 (fully
-    /// applied). Zero for a box that has none, and for any box not used with a converter.
-    fn lockup(&self) -> f64 {
-        0.0
-    }
-
-    /// Advances shifts by `dt`, handles the driver's request and any automatic shift schedule.
-    fn update(&mut self, dt: f64, input: &GearboxInput) -> ShiftOutcome;
-}
-
-/// A boxed gearbox is a gearbox, so a drivetrain can be built from whichever kind was chosen at
-/// run time.
-impl Gearbox for Box<dyn Gearbox> {
-    fn gear(&self) -> Gear {
-        (**self).gear()
-    }
-
-    fn target(&self) -> Gear {
-        (**self).target()
-    }
-
-    fn shifting(&self) -> bool {
-        (**self).shifting()
-    }
-
-    fn ratio(&self) -> f64 {
-        (**self).ratio()
-    }
-
-    fn efficiency(&self) -> f64 {
-        (**self).efficiency()
-    }
-
-    fn range_limit(&self) -> Option<u8> {
-        (**self).range_limit()
-    }
-
-    fn lockup(&self) -> f64 {
-        (**self).lockup()
-    }
-
-    fn update(&mut self, dt: f64, input: &GearboxInput) -> ShiftOutcome {
-        (**self).update(dt, input)
-    }
-}
-
-/// The part every gearbox shares: the current gear and a shift in progress.
-#[derive(Debug, Clone)]
-struct Selector {
-    ratios: GearRatios,
-    current: Gear,
-    pending: Option<(Gear, f64)>,
-    shift_time: f64,
-}
-
-/// An automatic or single-speed box refuses to change between reverse and forward faster than this
-/// wheel speed, rad/s (about 1.5 m/s on a typical wheel).
-const RANGE_CHANGE_MAX_WHEEL_SPEED: f64 = 5.0;
-
-impl Selector {
-    fn new(ratios: GearRatios, shift_time: f64) -> Self {
-        Self {
-            ratios,
-            current: Gear::Neutral,
-            pending: None,
-            shift_time,
-        }
-    }
-
-    fn tick(&mut self, dt: f64) {
-        if let Some((target, remaining)) = self.pending {
-            let remaining = remaining - dt;
-            if remaining <= 0.0 {
-                self.current = target;
-                self.pending = None;
-            } else {
-                self.pending = Some((target, remaining));
-            }
-        }
-    }
-
-    fn target(&self) -> Gear {
-        self.pending.map_or(self.current, |(target, _)| target)
-    }
-
-    /// Starts a shift to `target`. During the shift the box sits in neutral.
-    fn begin(&mut self, target: Gear) -> ShiftOutcome {
-        if self.pending.is_some() || !self.ratios.has(target) {
-            return ShiftOutcome::Rejected;
-        }
-        if target == self.current {
-            return ShiftOutcome::None;
-        }
-        if self.shift_time > 0.0 {
-            self.current = Gear::Neutral;
-            self.pending = Some((target, self.shift_time));
-        } else {
-            self.current = target;
-        }
-        ShiftOutcome::Started
-    }
-
-    /// The gear one step up (`direction` 1) or down (-1) from the current one, in the order
-    /// reverse, neutral, 1, 2, 3...
-    fn adjacent(&self, direction: i32) -> Option<Gear> {
-        let index = match self.current {
-            Gear::Reverse => 0,
-            Gear::Neutral => 1,
-            Gear::Forward(n) => 1 + i32::from(n),
-        };
-        match index + direction {
-            i32::MIN..=-1 => None,
-            0 => Some(Gear::Reverse),
-            1 => Some(Gear::Neutral),
-            n => u8::try_from(n - 1)
-                .ok()
-                .filter(|&gear| gear <= self.ratios.forward_gears())
-                .map(Gear::Forward),
-        }
-    }
-
-    /// Range selection for gearboxes without a gate: reverse, neutral, or drive (any forward gear).
-    fn select_range(&mut self, requested: Gear, wheel_speed: f64) -> ShiftOutcome {
-        let target = match requested {
-            Gear::Reverse => Gear::Reverse,
-            Gear::Neutral => Gear::Neutral,
-            Gear::Forward(_) => match self.current {
-                Gear::Forward(_) => self.current,
-                _ => Gear::Forward(1),
-            },
-        };
-        let crosses_direction = target == Gear::Reverse || self.current == Gear::Reverse;
-        if crosses_direction
-            && target != self.current
-            && wheel_speed.abs() > RANGE_CHANGE_MAX_WHEEL_SPEED
-        {
-            return ShiftOutcome::Rejected;
-        }
-        self.begin(target)
-    }
-}
-
-/// How a manual gearbox is operated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ManualKind {
-    /// An H-pattern gate: any gear can be selected directly, through neutral. Needs the clutch.
-    HPattern,
-    /// Sequential (a motorbike or a dog box): only up and down, one gear at a time, no clutch
-    /// needed.
-    Sequential,
-}
-
-/// The clutch pedal position above which an H-pattern gearbox accepts a gear.
-pub(crate) const CLUTCH_REQUIRED: f64 = 0.7;
 
 /// After an upshift the input shaft must still turn this much faster than the downshift speed for
 /// the same pedal, or the box would shift straight back down. Checked when the box is built.
@@ -345,95 +19,6 @@ const LUGGING_PEDAL: f64 = 0.5;
 /// held back for lack of torque.
 const POWER_DEMAND_PEDAL: f64 = 0.1;
 
-/// A manual gearbox, H-pattern or sequential. A shift takes `shift_time` seconds, during which the
-/// box is in neutral and no torque is transmitted.
-#[derive(Debug, Clone)]
-pub struct ManualGearbox {
-    selector: Selector,
-    kind: ManualKind,
-}
-
-impl ManualGearbox {
-    /// An H-pattern gearbox, in neutral.
-    ///
-    /// # Errors
-    /// When `shift_time` is negative.
-    pub fn h_pattern(ratios: GearRatios, shift_time: f64) -> Result<Self, ConfigError> {
-        Self::new(ratios, shift_time, ManualKind::HPattern)
-    }
-
-    /// A sequential gearbox, in neutral.
-    ///
-    /// # Errors
-    /// When `shift_time` is negative.
-    pub fn sequential(ratios: GearRatios, shift_time: f64) -> Result<Self, ConfigError> {
-        Self::new(ratios, shift_time, ManualKind::Sequential)
-    }
-
-    fn new(ratios: GearRatios, shift_time: f64, kind: ManualKind) -> Result<Self, ConfigError> {
-        ensure(
-            shift_time.is_finite() && shift_time >= 0.0,
-            "shift time must not be negative",
-        )?;
-        Ok(Self {
-            selector: Selector::new(ratios, shift_time),
-            kind,
-        })
-    }
-
-    /// Starts in `gear` instead of neutral.
-    ///
-    /// # Errors
-    /// When the gearbox has no such gear.
-    pub fn in_gear(mut self, gear: Gear) -> Result<Self, ConfigError> {
-        ensure(
-            self.selector.ratios.has(gear),
-            "the gearbox has no such gear",
-        )?;
-        self.selector.current = gear;
-        Ok(self)
-    }
-}
-
-impl Gearbox for ManualGearbox {
-    fn gear(&self) -> Gear {
-        self.selector.current
-    }
-
-    fn target(&self) -> Gear {
-        self.selector.target()
-    }
-
-    fn ratio(&self) -> f64 {
-        self.selector.ratios.total(self.selector.current)
-    }
-
-    fn efficiency(&self) -> f64 {
-        self.selector.ratios.efficiency()
-    }
-
-    fn update(&mut self, dt: f64, input: &GearboxInput) -> ShiftOutcome {
-        self.selector.tick(dt);
-        let target = match (input.shift, self.kind) {
-            (ShiftRequest::None, _) => return ShiftOutcome::None,
-            (ShiftRequest::Gear(gear), ManualKind::HPattern) => Some(gear),
-            (ShiftRequest::Gear(_), ManualKind::Sequential) => None,
-            (ShiftRequest::Up, _) => self.selector.adjacent(1),
-            (ShiftRequest::Down, _) => self.selector.adjacent(-1),
-        };
-        let Some(target) = target else {
-            return ShiftOutcome::Rejected;
-        };
-        if self.kind == ManualKind::HPattern
-            && input.clutch < CLUTCH_REQUIRED
-            && target != self.selector.current
-        {
-            return ShiftOutcome::Rejected;
-        }
-        self.selector.begin(target)
-    }
-}
-
 /// Parameters of an automatic gearbox's shift schedule.
 ///
 /// The schedule is a map of the speed of the gearbox's input shaft (the turbine, so converter slip
@@ -441,13 +26,13 @@ impl Gearbox for ManualGearbox {
 /// shifts up into a gear in which the engine, at the pedal position the driver is holding, can still
 /// pull the road load, and shifts down when it cannot pull it in the current gear.
 #[derive(Debug, Clone, PartialEq)]
-pub struct AutomaticSpec {
+pub struct HydraulicAutomaticSpec {
     /// Input shaft speed above which the box shifts up, RPM, as `(closed throttle, full throttle)`
     /// with the pedal interpolating in between.
     pub upshift_rpm: (f64, f64),
     /// Input shaft speed below which the box shifts down, RPM, same layout. Must stay under the
     /// upshift speed divided by the largest ratio step, with 5 % to spare, or the box would hunt:
-    /// [`AutomaticGearbox::new`] checks it.
+    /// [`HydraulicAutomaticGearbox::new`] checks it.
     pub downshift_rpm: (f64, f64),
     /// The engine's full-throttle torque against RPM, N·m. What the load check judges against
     /// (scaled by the pedal).
@@ -465,6 +50,10 @@ pub struct AutomaticSpec {
     pub min_shift_interval: f64,
     /// How long a shift takes, seconds. Zero for an instant shift.
     pub shift_time: f64,
+    /// The share of the pedal the engine is given while a shift is under way, 0 to 1. A real box
+    /// retards the ignition or closes the throttle through a shift, so the engine does not run up
+    /// against its limiter while nothing holds it back. 1 leaves the pedal alone.
+    pub shift_throttle: f64,
     /// When the converter's lock-up clutch is applied. `None` for a box that never applies it.
     pub lockup: Option<LockupSpec>,
 }
@@ -493,13 +82,30 @@ pub struct LockupSpec {
     pub settle_time: f64,
 }
 
-/// An automatic gearbox (to be used with a [`TorqueConverter`](crate::TorqueConverter)): you select
-/// reverse, neutral or drive, and it picks the forward gear from the throttle pedal, the speed of
-/// its input shaft and the load on the road wheels.
+/// A shift between two forward gears that is under way: the old gear's clutch lets go while the
+/// new one's takes hold.
+#[derive(Debug, Clone, Copy)]
+struct Handover {
+    from: Gear,
+    to: Gear,
+    /// Seconds left.
+    remaining: f64,
+}
+
+/// A hydraulic automatic gearbox (to be used with a [`TorqueConverter`](crate::TorqueConverter)):
+/// you select reverse, neutral or drive, and it picks the forward gear from the throttle pedal, the
+/// speed of its input shaft and the load on the road wheels.
+///
+/// It changes gear by swapping clutches, not by opening one, so a shift between two forward gears
+/// keeps the drive connected: the gear stays the old one, the ratio moves smoothly to the new one's
+/// over `shift_time`, and the converter takes up the difference in speed. Only a change of range
+/// (reverse, neutral, drive) opens the drive.
 #[derive(Debug, Clone)]
-pub struct AutomaticGearbox {
+pub struct HydraulicAutomaticGearbox {
     selector: Selector,
-    spec: AutomaticSpec,
+    /// The shift between forward gears under way, if any.
+    handover: Option<Handover>,
+    spec: HydraulicAutomaticSpec,
     since_shift: f64,
     /// The range selected: the highest gear the box may use. The top gear is "drive"; the lower
     /// ones are the 3, 2 and 1 positions that hold a gear for engine braking.
@@ -509,12 +115,12 @@ pub struct AutomaticGearbox {
     lock_wanted: bool,
 }
 
-impl AutomaticGearbox {
+impl HydraulicAutomaticGearbox {
     /// An automatic gearbox, in neutral.
     ///
     /// # Errors
     /// When the shift schedule is inconsistent.
-    pub fn new(ratios: GearRatios, spec: AutomaticSpec) -> Result<Self, ConfigError> {
+    pub fn new(ratios: GearRatios, spec: HydraulicAutomaticSpec) -> Result<Self, ConfigError> {
         let valid_pair = |(low, high): (f64, f64)| positive(low) && positive(high);
         ensure(
             valid_pair(spec.upshift_rpm) && valid_pair(spec.downshift_rpm),
@@ -550,6 +156,10 @@ impl AutomaticGearbox {
             spec.shift_time.is_finite() && spec.shift_time >= 0.0,
             "shift time must not be negative",
         )?;
+        ensure(
+            (0.0..=1.0).contains(&spec.shift_throttle),
+            "the throttle kept through a shift must be within 0 to 1",
+        )?;
         if let Some(lockup) = &spec.lockup {
             ensure(
                 lockup.min_gear >= 1 && positive(lockup.min_input_rpm),
@@ -573,6 +183,7 @@ impl AutomaticGearbox {
         Ok(Self {
             limit: ratios.forward_gears(),
             selector: Selector::new(ratios, spec.shift_time),
+            handover: None,
             spec,
             since_shift: 0.0,
             lock: 0.0,
@@ -600,6 +211,46 @@ impl AutomaticGearbox {
         pair.0 + (pair.1 - pair.0) * shaped
     }
 
+    /// Whether any shift is under way, handover or through neutral.
+    fn in_shift(&self) -> bool {
+        self.handover.is_some() || self.selector.pending.is_some()
+    }
+
+    /// Starts a shift to `target`: a handover between two forward gears, otherwise through
+    /// neutral.
+    fn begin_shift(&mut self, target: Gear) -> ShiftOutcome {
+        if self.handover.is_some() {
+            return ShiftOutcome::Rejected;
+        }
+        let from = self.selector.current;
+        let between_forward =
+            matches!(from, Gear::Forward(_)) && matches!(target, Gear::Forward(_));
+        if !between_forward
+            || self.spec.shift_time <= 0.0
+            || target == from
+            || !self.selector.ratios.has(target)
+        {
+            return self.selector.begin(target);
+        }
+        self.handover = Some(Handover {
+            from,
+            to: target,
+            remaining: self.spec.shift_time,
+        });
+        ShiftOutcome::Started
+    }
+
+    /// Moves a handover on, and completes it.
+    fn step_handover(&mut self, dt: f64) {
+        if let Some(handover) = &mut self.handover {
+            handover.remaining -= dt;
+            if handover.remaining <= 0.0 {
+                self.selector.current = handover.to;
+                self.handover = None;
+            }
+        }
+    }
+
     /// Moves the lock-up clutch toward what the schedule wants.
     fn step_lockup(&mut self, dt: f64, input: &GearboxInput) {
         let Some(spec) = self.spec.lockup else {
@@ -607,7 +258,7 @@ impl AutomaticGearbox {
         };
         let ratios = &self.selector.ratios;
         let wanted = match self.selector.current {
-            Gear::Forward(gear) if self.selector.pending.is_none() => {
+            Gear::Forward(gear) if !self.in_shift() => {
                 let rpm = rad_s_to_rpm(ratios.total(Gear::Forward(gear)) * input.wheel_speed);
                 let pedal = input.throttle.clamp(0.0, 1.0);
                 // Hysteresis: it takes a lighter pedal to apply the clutch than to keep it.
@@ -633,17 +284,28 @@ impl AutomaticGearbox {
     }
 }
 
-impl Gearbox for AutomaticGearbox {
+impl Gearbox for HydraulicAutomaticGearbox {
     fn gear(&self) -> Gear {
         self.selector.current
     }
 
     fn target(&self) -> Gear {
-        self.selector.target()
+        self.handover
+            .map_or_else(|| self.selector.target(), |handover| handover.to)
     }
 
     fn ratio(&self) -> f64 {
-        self.selector.ratios.total(self.selector.current)
+        let ratios = &self.selector.ratios;
+        match self.handover {
+            // Along a smooth curve, so the torque on the wheels has no step in it.
+            Some(handover) => {
+                let done = (1.0 - handover.remaining / self.spec.shift_time).clamp(0.0, 1.0);
+                let blend = done * done * (3.0 - 2.0 * done);
+                let (old, new) = (ratios.total(handover.from), ratios.total(handover.to));
+                old + (new - old) * blend
+            }
+            None => ratios.total(self.selector.current),
+        }
     }
 
     fn efficiency(&self) -> f64 {
@@ -658,8 +320,18 @@ impl Gearbox for AutomaticGearbox {
         self.lock
     }
 
+    fn throttle_limit(&self) -> f64 {
+        // Only an upshift takes torque off: the engine has to lose speed, and the box eases the
+        // load on the clutches by retarding it. A downshift under power keeps all of it.
+        match (self.selector.current, self.target()) {
+            (Gear::Forward(from), Gear::Forward(to)) if to > from => self.spec.shift_throttle,
+            _ => 1.0,
+        }
+    }
+
     fn update(&mut self, dt: f64, input: &GearboxInput) -> ShiftOutcome {
         self.selector.tick(dt);
+        self.step_handover(dt);
         self.since_shift += dt;
         self.step_lockup(dt, input);
 
@@ -687,6 +359,7 @@ impl Gearbox for AutomaticGearbox {
                     outcome
                 };
             }
+            ShiftRequest::Gear(_) if self.handover.is_some() => return ShiftOutcome::Rejected,
             ShiftRequest::Gear(range) => {
                 let outcome = self.selector.select_range(range, input.wheel_speed);
                 if outcome == ShiftOutcome::Started {
@@ -700,7 +373,7 @@ impl Gearbox for AutomaticGearbox {
         let Gear::Forward(gear) = self.selector.current else {
             return ShiftOutcome::None;
         };
-        if self.selector.pending.is_some() {
+        if self.in_shift() {
             return ShiftOutcome::None;
         }
         let ratios = &self.selector.ratios;
@@ -718,7 +391,7 @@ impl Gearbox for AutomaticGearbox {
                 return ShiftOutcome::None;
             }
             self.since_shift = 0.0;
-            return self.selector.begin(Gear::Forward(lower));
+            return self.begin_shift(Gear::Forward(lower));
         }
         if self.since_shift < self.spec.min_shift_interval {
             return ShiftOutcome::None;
@@ -765,173 +438,18 @@ impl Gearbox for AutomaticGearbox {
             return ShiftOutcome::None;
         };
         self.since_shift = 0.0;
-        self.selector.begin(target)
-    }
-}
-
-/// A single-speed reduction, as in most electric cars: reverse, neutral and drive, no shifting.
-#[derive(Debug, Clone)]
-pub struct SingleSpeedGearbox {
-    selector: Selector,
-}
-
-impl SingleSpeedGearbox {
-    /// A single-speed gearbox, in neutral.
-    ///
-    /// # Errors
-    /// When `ratios` has more than one forward gear.
-    pub fn new(ratios: GearRatios) -> Result<Self, ConfigError> {
-        ensure(
-            ratios.forward_gears() == 1,
-            "a single-speed gearbox has exactly one forward gear",
-        )?;
-        Ok(Self {
-            selector: Selector::new(ratios, 0.0),
-        })
-    }
-}
-
-impl Gearbox for SingleSpeedGearbox {
-    fn gear(&self) -> Gear {
-        self.selector.current
-    }
-
-    fn target(&self) -> Gear {
-        self.selector.target()
-    }
-
-    fn ratio(&self) -> f64 {
-        self.selector.ratios.total(self.selector.current)
-    }
-
-    fn efficiency(&self) -> f64 {
-        self.selector.ratios.efficiency()
-    }
-
-    fn update(&mut self, dt: f64, input: &GearboxInput) -> ShiftOutcome {
-        self.selector.tick(dt);
-        match input.shift {
-            ShiftRequest::None => ShiftOutcome::None,
-            ShiftRequest::Gear(range) => self.selector.select_range(range, input.wheel_speed),
-            ShiftRequest::Up | ShiftRequest::Down => ShiftOutcome::Rejected,
-        }
+        self.begin_shift(target)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ratios() -> GearRatios {
-        GearRatios::new([3.5, 2.0, 1.4, 1.0], 3.2, 4.0, 0.95).unwrap()
-    }
-
-    fn input(shift: ShiftRequest, clutch: f64) -> GearboxInput {
-        GearboxInput {
-            shift,
-            clutch,
-            ..GearboxInput::default()
-        }
-    }
-
-    #[test]
-    fn total_ratio_includes_the_final_drive_and_the_sign() {
-        let r = ratios();
-        assert_eq!(r.total(Gear::Forward(1)), 14.0);
-        assert_eq!(r.total(Gear::Forward(4)), 4.0);
-        assert_eq!(r.total(Gear::Reverse), -12.8);
-        assert_eq!(r.total(Gear::Neutral), 0.0);
-        assert_eq!(r.total(Gear::Forward(5)), 0.0);
-        assert_eq!(r.total(Gear::Forward(0)), 0.0);
-    }
-
-    #[test]
-    fn rejects_bad_ratios() {
-        assert!(GearRatios::new(Vec::new(), 3.0, 4.0, 0.9).is_err());
-        assert!(GearRatios::new([3.0, -1.0], 3.0, 4.0, 0.9).is_err());
-        assert!(GearRatios::new([3.0], 3.0, 4.0, 1.5).is_err());
-        assert!(GearRatios::new([3.0], 0.0, 4.0, 0.9).is_err());
-    }
-
-    #[test]
-    fn h_pattern_goes_to_any_gear_through_neutral() {
-        let mut gearbox = ManualGearbox::h_pattern(ratios(), 0.2).unwrap();
-        let outcome = gearbox.update(0.001, &input(ShiftRequest::Gear(Gear::Forward(3)), 1.0));
-        assert_eq!(outcome, ShiftOutcome::Started);
-        assert_eq!(gearbox.gear(), Gear::Neutral);
-        assert_eq!(gearbox.target(), Gear::Forward(3));
-        assert!(gearbox.shifting());
-        assert_eq!(gearbox.ratio(), 0.0);
-
-        gearbox.update(0.1, &input(ShiftRequest::None, 1.0));
-        assert_eq!(gearbox.gear(), Gear::Neutral);
-        gearbox.update(0.15, &input(ShiftRequest::None, 1.0));
-        assert_eq!(gearbox.gear(), Gear::Forward(3));
-        assert!(!gearbox.shifting());
-        assert_eq!(gearbox.ratio(), 1.4 * 4.0);
-    }
-
-    #[test]
-    fn h_pattern_needs_the_clutch() {
-        let mut gearbox = ManualGearbox::h_pattern(ratios(), 0.2).unwrap();
-        let outcome = gearbox.update(0.001, &input(ShiftRequest::Gear(Gear::Forward(1)), 0.3));
-        assert_eq!(outcome, ShiftOutcome::Rejected);
-        assert_eq!(gearbox.gear(), Gear::Neutral);
-        assert!(!gearbox.shifting());
-    }
-
-    #[test]
-    fn a_shift_in_progress_rejects_the_next_one() {
-        let mut gearbox = ManualGearbox::h_pattern(ratios(), 0.2).unwrap();
-        gearbox.update(0.001, &input(ShiftRequest::Gear(Gear::Forward(1)), 1.0));
-        let outcome = gearbox.update(0.001, &input(ShiftRequest::Gear(Gear::Forward(2)), 1.0));
-        assert_eq!(outcome, ShiftOutcome::Rejected);
-        assert_eq!(gearbox.target(), Gear::Forward(1));
-    }
-
-    #[test]
-    fn up_and_down_walk_reverse_neutral_one_two() {
-        let mut gearbox = ManualGearbox::sequential(ratios(), 0.0)
-            .unwrap()
-            .in_gear(Gear::Forward(2))
-            .unwrap();
-        let mut seen = Vec::new();
-        for _ in 0..3 {
-            gearbox.update(0.001, &input(ShiftRequest::Down, 0.0));
-            seen.push(gearbox.gear());
-        }
-        assert_eq!(seen, [Gear::Forward(1), Gear::Neutral, Gear::Reverse]);
-        // Nothing below reverse.
-        assert_eq!(
-            gearbox.update(0.001, &input(ShiftRequest::Down, 0.0)),
-            ShiftOutcome::Rejected
-        );
-        for _ in 0..6 {
-            gearbox.update(0.001, &input(ShiftRequest::Up, 0.0));
-        }
-        assert_eq!(gearbox.gear(), Gear::Forward(4));
-        assert_eq!(
-            gearbox.update(0.001, &input(ShiftRequest::Up, 0.0)),
-            ShiftOutcome::Rejected
-        );
-    }
-
-    #[test]
-    fn sequential_ignores_direct_selection_and_needs_no_clutch() {
-        let mut gearbox = ManualGearbox::sequential(ratios(), 0.0).unwrap();
-        assert_eq!(
-            gearbox.update(0.001, &input(ShiftRequest::Gear(Gear::Forward(3)), 1.0)),
-            ShiftOutcome::Rejected
-        );
-        assert_eq!(
-            gearbox.update(0.001, &input(ShiftRequest::Up, 0.0)),
-            ShiftOutcome::Started
-        );
-        assert_eq!(gearbox.gear(), Gear::Forward(1));
-    }
+    use crate::gearbox::HPatternGearbox;
+    use crate::gearbox::testing::{input, ratios};
 
     /// An automatic in `gear`, rolling at the speed where its input shaft turns at `rpm`.
-    fn automatic_at(gear: u8, rpm: f64) -> (AutomaticGearbox, GearboxInput) {
+    fn automatic_at(gear: u8, rpm: f64) -> (HydraulicAutomaticGearbox, GearboxInput) {
         let gearbox = automatic().in_gear(Gear::Forward(gear)).unwrap();
         let input = at_rpm(&gearbox, rpm, 0.0, 0.0);
         (gearbox, input)
@@ -1005,7 +523,7 @@ mod tests {
 
     #[test]
     fn other_gearboxes_have_no_range() {
-        let manual = ManualGearbox::h_pattern(ratios(), 0.1).unwrap();
+        let manual = HPatternGearbox::new(ratios(), 0.1).unwrap();
         assert_eq!(manual.range_limit(), None);
         assert_eq!(automatic().range_limit(), Some(4));
     }
@@ -1014,9 +532,9 @@ mod tests {
     fn a_pedal_exponent_keeps_the_light_throttle_schedule_near_its_minimum() {
         // Upshift speeds of 2000 (closed) to 6000 (flat out), with a quarter of the pedal.
         let shifts_at = |exponent: f64| {
-            let mut gearbox = AutomaticGearbox::new(
+            let mut gearbox = HydraulicAutomaticGearbox::new(
                 ratios(),
-                AutomaticSpec {
+                HydraulicAutomaticSpec {
                     upshift_rpm: (2000.0, 6000.0),
                     downshift_rpm: (900.0, 2500.0),
                     pedal_exponent: exponent,
@@ -1024,6 +542,7 @@ mod tests {
                     upshift_load_margin: 1.0,
                     min_shift_interval: 0.0,
                     shift_time: 0.0,
+                    shift_throttle: 1.0,
                     lockup: None,
                 },
             )
@@ -1049,7 +568,7 @@ mod tests {
 
     #[test]
     fn a_pedal_exponent_under_one_is_refused() {
-        let spec = |pedal_exponent| AutomaticSpec {
+        let spec = |pedal_exponent| HydraulicAutomaticSpec {
             upshift_rpm: (2200.0, 6000.0),
             downshift_rpm: (1000.0, 3000.0),
             pedal_exponent,
@@ -1057,11 +576,12 @@ mod tests {
             upshift_load_margin: 1.25,
             min_shift_interval: 0.5,
             shift_time: 0.0,
+            shift_throttle: 1.0,
             lockup: None,
         };
-        assert!(AutomaticGearbox::new(ratios(), spec(1.0)).is_ok());
-        assert!(AutomaticGearbox::new(ratios(), spec(0.5)).is_err());
-        assert!(AutomaticGearbox::new(ratios(), spec(f64::NAN)).is_err());
+        assert!(HydraulicAutomaticGearbox::new(ratios(), spec(1.0)).is_ok());
+        assert!(HydraulicAutomaticGearbox::new(ratios(), spec(0.5)).is_err());
+        assert!(HydraulicAutomaticGearbox::new(ratios(), spec(f64::NAN)).is_err());
     }
 
     #[test]
@@ -1086,10 +606,10 @@ mod tests {
         assert!(automatic().in_gear(Gear::Forward(9)).is_err());
     }
 
-    fn automatic() -> AutomaticGearbox {
-        AutomaticGearbox::new(
+    fn automatic() -> HydraulicAutomaticGearbox {
+        HydraulicAutomaticGearbox::new(
             ratios(),
-            AutomaticSpec {
+            HydraulicAutomaticSpec {
                 upshift_rpm: (2200.0, 6000.0),
                 downshift_rpm: (1000.0, 3000.0),
                 engine_torque: Curve::new([
@@ -1103,6 +623,7 @@ mod tests {
                 pedal_exponent: 1.0,
                 min_shift_interval: 0.5,
                 shift_time: 0.0,
+                shift_throttle: 1.0,
                 lockup: None,
             },
         )
@@ -1110,7 +631,12 @@ mod tests {
     }
 
     /// Input with the gearbox's input shaft turning at `rpm` in the box's current gear.
-    fn at_rpm(gearbox: &AutomaticGearbox, rpm: f64, throttle: f64, road_load: f64) -> GearboxInput {
+    fn at_rpm(
+        gearbox: &HydraulicAutomaticGearbox,
+        rpm: f64,
+        throttle: f64,
+        road_load: f64,
+    ) -> GearboxInput {
         let ratio = gearbox.ratio();
         GearboxInput {
             throttle,
@@ -1137,8 +663,8 @@ mod tests {
     }
 
     /// An automatic with a lock-up clutch, in `gear`.
-    fn locking(gear: u8) -> AutomaticGearbox {
-        let mut spec = AutomaticSpec {
+    fn locking(gear: u8) -> HydraulicAutomaticGearbox {
+        let mut spec = HydraulicAutomaticSpec {
             upshift_rpm: (2200.0, 6000.0),
             downshift_rpm: (1000.0, 3000.0),
             engine_torque: Curve::constant(150.0),
@@ -1146,17 +672,18 @@ mod tests {
             pedal_exponent: 1.0,
             min_shift_interval: 0.5,
             shift_time: 0.0,
+            shift_throttle: 1.0,
             lockup: Some(lockup_spec()),
         };
         spec.lockup = Some(lockup_spec());
-        AutomaticGearbox::new(ratios(), spec)
+        HydraulicAutomaticGearbox::new(ratios(), spec)
             .unwrap()
             .in_gear(Gear::Forward(gear))
             .unwrap()
     }
 
     /// Holds the input shaft at `rpm` with the pedal at `pedal` for `seconds`.
-    fn hold(gearbox: &mut AutomaticGearbox, rpm: f64, pedal: f64, seconds: f64) {
+    fn hold(gearbox: &mut HydraulicAutomaticGearbox, rpm: f64, pedal: f64, seconds: f64) {
         for _ in 0..(seconds / 0.001).round() as usize {
             let input = at_rpm(gearbox, rpm, pedal, 0.0);
             gearbox.update(0.001, &input);
@@ -1243,9 +770,9 @@ mod tests {
         let build = |change: &dyn Fn(&mut LockupSpec)| {
             let mut lockup = lockup_spec();
             change(&mut lockup);
-            AutomaticGearbox::new(
+            HydraulicAutomaticGearbox::new(
                 ratios(),
-                AutomaticSpec {
+                HydraulicAutomaticSpec {
                     upshift_rpm: (2200.0, 6000.0),
                     downshift_rpm: (1000.0, 3000.0),
                     engine_torque: Curve::constant(150.0),
@@ -1253,6 +780,7 @@ mod tests {
                     pedal_exponent: 1.0,
                     min_shift_interval: 0.5,
                     shift_time: 0.0,
+                    shift_throttle: 1.0,
                     lockup: Some(lockup),
                 },
             )
@@ -1267,7 +795,7 @@ mod tests {
         assert!(build(&|l| l.settle_time = -0.1).is_err());
     }
 
-    fn select_drive(gearbox: &mut AutomaticGearbox) {
+    fn select_drive(gearbox: &mut HydraulicAutomaticGearbox) {
         let select = GearboxInput {
             shift: ShiftRequest::Gear(Gear::Forward(u8::MAX)),
             ..GearboxInput::default()
@@ -1414,7 +942,7 @@ mod tests {
 
     #[test]
     fn automatic_rejects_a_bad_schedule() {
-        let good = AutomaticSpec {
+        let good = HydraulicAutomaticSpec {
             upshift_rpm: (2200.0, 6000.0),
             downshift_rpm: (1000.0, 3000.0),
             engine_torque: Curve::constant(150.0),
@@ -1422,44 +950,132 @@ mod tests {
             pedal_exponent: 1.0,
             min_shift_interval: 0.5,
             shift_time: 0.0,
+            shift_throttle: 1.0,
             lockup: None,
         };
-        assert!(AutomaticGearbox::new(ratios(), good.clone()).is_ok());
-        let hunting = AutomaticSpec {
+        assert!(HydraulicAutomaticGearbox::new(ratios(), good.clone()).is_ok());
+        let hunting = HydraulicAutomaticSpec {
             upshift_rpm: (2000.0, 6000.0),
             downshift_rpm: (2500.0, 3500.0),
             ..good.clone()
         };
-        assert!(AutomaticGearbox::new(ratios(), hunting).is_err());
+        assert!(HydraulicAutomaticGearbox::new(ratios(), hunting).is_err());
         // Upshifting from 6000 rpm through a 1.75 ratio step lands at 3430 rpm, under the 3600 rpm
         // downshift speed plus its 5 % allowance: it would shift up and straight back down.
-        let steep = AutomaticSpec {
+        let steep = HydraulicAutomaticSpec {
             downshift_rpm: (1000.0, 3600.0),
             ..good.clone()
         };
-        assert!(AutomaticGearbox::new(ratios(), steep).is_err());
-        let margin = AutomaticSpec {
+        assert!(HydraulicAutomaticGearbox::new(ratios(), steep).is_err());
+        let margin = HydraulicAutomaticSpec {
             upshift_load_margin: 0.8,
             ..good
         };
-        assert!(AutomaticGearbox::new(ratios(), margin).is_err());
+        assert!(HydraulicAutomaticGearbox::new(ratios(), margin).is_err());
+    }
+
+    /// An automatic whose shifts take a third of a second, in second gear.
+    fn slow_shifting() -> HydraulicAutomaticGearbox {
+        let mut spec = automatic().spec.clone();
+        spec.shift_time = 0.3;
+        spec.min_shift_interval = 0.0;
+        HydraulicAutomaticGearbox::new(ratios(), spec)
+            .unwrap()
+            .in_gear(Gear::Forward(2))
+            .unwrap()
     }
 
     #[test]
-    fn single_speed_has_range_selection_only() {
-        let one = GearRatios::new([9.0], 9.0, 1.0, 0.97).unwrap();
-        assert!(SingleSpeedGearbox::new(ratios()).is_err());
-        let mut gearbox = SingleSpeedGearbox::new(one).unwrap();
-        let request = |shift| GearboxInput {
-            shift,
-            ..GearboxInput::default()
-        };
+    fn a_shift_between_forward_gears_keeps_the_old_gear_and_blends_the_ratio() {
+        let mut gearbox = slow_shifting();
+        let (old, new) = (
+            ratios().total(Gear::Forward(2)),
+            ratios().total(Gear::Forward(3)),
+        );
+        let mut input = at_rpm(&gearbox, 6500.0, 1.0, 0.0);
+        assert_eq!(gearbox.update(0.001, &input), ShiftOutcome::Started);
+        assert!(gearbox.shifting());
+        assert_eq!(gearbox.gear(), Gear::Forward(2), "still in the old gear");
+        assert_eq!(gearbox.target(), Gear::Forward(3));
+        for _ in 0..100 {
+            input.wheel_speed = 100.0;
+            gearbox.update(0.001, &input);
+            let ratio = gearbox.ratio();
+            assert!(ratio > 0.0 && ratio <= old && ratio >= new, "{ratio}");
+        }
+        for _ in 0..300 {
+            gearbox.update(0.001, &input);
+        }
+        assert!(!gearbox.shifting());
+        assert_eq!(gearbox.gear(), Gear::Forward(3));
+        assert_eq!(gearbox.ratio(), new);
+    }
+
+    #[test]
+    fn the_ratio_moves_without_a_step_through_a_handover() {
+        let mut gearbox = slow_shifting();
+        let input = at_rpm(&gearbox, 6500.0, 1.0, 0.0);
+        assert_eq!(gearbox.update(0.001, &input), ShiftOutcome::Started);
+        let mut last = gearbox.ratio();
+        let step_limit =
+            (ratios().total(Gear::Forward(2)) - ratios().total(Gear::Forward(3))) / 50.0;
+        for _ in 0..350 {
+            gearbox.update(0.001, &input);
+            let ratio = gearbox.ratio();
+            assert!((ratio - last).abs() < step_limit, "{last} to {ratio}");
+            last = ratio;
+        }
+    }
+
+    #[test]
+    fn a_change_of_range_still_goes_through_neutral() {
+        let mut gearbox = slow_shifting();
+        let mut input = at_rpm(&gearbox, 1000.0, 0.0, 0.0);
+        input.wheel_speed = 0.0;
+        input.shift = ShiftRequest::Gear(Gear::Neutral);
+        assert_eq!(gearbox.update(0.001, &input), ShiftOutcome::Started);
+        assert_eq!(gearbox.gear(), Gear::Neutral);
         assert_eq!(gearbox.ratio(), 0.0);
-        gearbox.update(0.01, &request(ShiftRequest::Gear(Gear::Forward(1))));
-        assert_eq!(gearbox.ratio(), 9.0);
-        gearbox.update(0.01, &request(ShiftRequest::Up));
-        assert_eq!(gearbox.gear(), Gear::Forward(1));
-        gearbox.update(0.01, &request(ShiftRequest::Gear(Gear::Reverse)));
-        assert_eq!(gearbox.ratio(), -9.0);
+    }
+
+    #[test]
+    fn no_other_shift_starts_while_a_handover_is_under_way() {
+        let mut gearbox = slow_shifting();
+        let mut input = at_rpm(&gearbox, 6500.0, 1.0, 0.0);
+        assert_eq!(gearbox.update(0.001, &input), ShiftOutcome::Started);
+        input.wheel_speed = 0.0;
+        input.shift = ShiftRequest::Gear(Gear::Neutral);
+        assert_eq!(gearbox.update(0.001, &input), ShiftOutcome::Rejected);
+        assert_eq!(gearbox.gear(), Gear::Forward(2));
+    }
+
+    #[test]
+    fn only_an_upshift_takes_the_throttle_off() {
+        let mut spec = automatic().spec.clone();
+        spec.shift_time = 0.3;
+        spec.min_shift_interval = 0.0;
+        spec.shift_throttle = 0.2;
+        let mut gearbox = HydraulicAutomaticGearbox::new(ratios(), spec)
+            .unwrap()
+            .in_gear(Gear::Forward(2))
+            .unwrap();
+        assert_eq!(gearbox.throttle_limit(), 1.0);
+        let up = at_rpm(&gearbox, 6500.0, 1.0, 0.0);
+        gearbox.update(0.001, &up);
+        assert_eq!(gearbox.target(), Gear::Forward(3));
+        assert_eq!(gearbox.throttle_limit(), 0.2);
+        for _ in 0..400 {
+            gearbox.update(0.001, &up);
+        }
+        assert_eq!(gearbox.throttle_limit(), 1.0);
+        // A kickdown, with the lower gear well within the engine's range, keeps all the pedal.
+        let mut gearbox = HydraulicAutomaticGearbox::new(ratios(), gearbox.spec.clone())
+            .unwrap()
+            .in_gear(Gear::Forward(3))
+            .unwrap();
+        let down = at_rpm(&gearbox, 800.0, 1.0, 0.0);
+        gearbox.update(0.001, &down);
+        assert_eq!(gearbox.target(), Gear::Forward(2));
+        assert_eq!(gearbox.throttle_limit(), 1.0);
     }
 }

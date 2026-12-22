@@ -293,7 +293,7 @@ impl Drivetrain {
         let external = input.external_wheel_torque;
         let engine_torque = self.power.torque(
             &PowerInput {
-                throttle: input.throttle,
+                throttle: input.throttle.min(self.gearbox.throttle_limit()),
                 starter: input.starter,
                 load: self.load,
             },

@@ -52,6 +52,7 @@ Consequences for the sim:
 
 ### Coasting, braking and the handbrake
 
+- **Correction (later session): the game does apply air resistance to vehicles.** Each frame `CPhysical::ApplyAirResistance` does `speed *= pow(1 - |speed| * m_fAirResistance, time_step)`, with `m_fAirResistance` a per-vehicle field (believed to be at offset 0x98, right after `m_fVelocityFrequency`; not yet confirmed in-game). It is small at city speed and about 1.3 m/s² at 100 km/h. FlywheelSA adds that loss back each frame so the simulation's own drag is not counted twice (`air_resistance_loss` in `session.rs`). The coasting numbers below were fitted before this was known, so read them with that in mind.
 - **Coasting is a constant deceleration, not air drag.** With gas, brake and handbrake released and the car going straight (no steering, no yaw), the deceleration is about **5.4 m/s²** for the bikes and **7 m/s²** for the Broadway and Regina. It is almost independent of speed: a linear or quadratic speed term in a fit of the clean segments is within the noise (for example the HPV1000 loses 5.1 m/s² at 158 km/h and 5.4 m/s² at 11 km/h). It does not come from the transmission.
 - It only applies off-throttle. Under throttle at the top gear the cars hold their cap with only 0.4 to 1.6 m/s² of drive, which a constant 7 m/s² would overwhelm.
 - **The handbrake** (the `0x428` bit 5 flag, confirmed): 19.4 m/s² deceleration against 6.5 without it, in the same straight-line conditions.
