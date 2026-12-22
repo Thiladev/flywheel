@@ -14,6 +14,13 @@ For a vehicle model, each layer is over the one before, field by field:
 3. **The vehicle's engine**, from the engine catalogue.
 4. **The vehicle's own** ratios and wheel size.
 
+An engine can name a `sound`: the recordings of the game's own engines that its sound is made
+from (`cutlass`, `90s`, `macktruck`, ...; the names are in the plugin's `engine_banks.toml`, with the
+game's bank numbers). They would be texture on top of the synthesized sound, which gets its pitch from
+the engine's revs and cylinders. An engine with no `sound`, such as the stock one a vehicle without
+an entry gets, is heard as the synthesizer alone. The sound goes with the engine, not the car, so
+a vehicle that is given another engine would be heard with that engine's recordings. The plugin does not play the recordings for now (the synthesizer alone sounded better); the key is read and kept, and the `engine_preview` example uses it.
+
 A `mass` entry (kg) sets the mass the simulation moves. Bikes use it: the game gives them 350 to
 800 kg for its physics, and the game only takes the velocity change back, so the simulation can
 use the bike and its rider.

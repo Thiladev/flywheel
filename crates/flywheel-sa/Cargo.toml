@@ -9,11 +9,11 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+flywheel-audio.workspace = true
 flywheel-drivetrain = { workspace = true, features = ["config"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [target.'cfg(windows)'.dependencies]
-flywheel-audio.workspace = true
 retour = "=0.4.0-alpha.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

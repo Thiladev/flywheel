@@ -137,6 +137,9 @@ pub struct EngineDef {
     pub layout: EngineLayout,
     pub redline_rpm: f64,
     pub idle_rpm: f64,
+    /// What the engine sounds like: the name of a set of recordings, which the game's plugin
+    /// knows. Without one, the engine has no recordings of its own.
+    pub sound: Option<String>,
     /// Kilograms times square metres.
     pub inertia: f64,
     /// Full-throttle torque, N·m, against engine speed, rpm. With a turbo, at full boost.
@@ -165,6 +168,7 @@ pub struct EngineTuning {
     pub layout: Option<EngineLayout>,
     pub redline_rpm: Option<f64>,
     pub idle_rpm: Option<f64>,
+    pub sound: Option<String>,
     pub inertia: Option<f64>,
     pub torque_curve: Option<Vec<(f64, f64)>>,
     pub turbo: Option<TurboDef>,
@@ -184,6 +188,7 @@ impl EngineTuning {
         pick(&mut self.layout, &over.layout);
         pick(&mut self.redline_rpm, &over.redline_rpm);
         pick(&mut self.idle_rpm, &over.idle_rpm);
+        pick(&mut self.sound, &over.sound);
         pick(&mut self.inertia, &over.inertia);
         pick(&mut self.torque_curve, &over.torque_curve);
         pick(&mut self.turbo, &over.turbo);
@@ -360,6 +365,7 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
         layout: engine_tuning.layout.unwrap_or_default(),
         redline_rpm,
         idle_rpm: engine_tuning.idle_rpm.unwrap_or(IDLE_SHARE * redline_rpm),
+        sound: engine_tuning.sound.clone(),
         inertia: engine_tuning
             .inertia
             .unwrap_or_else(|| (INERTIA_PER_TORQUE * peak).max(MIN_ENGINE_INERTIA)),
@@ -428,6 +434,8 @@ pub struct Vehicle {
     pub peak_torque: f64,
     /// The engine's name.
     pub engine_name: String,
+    /// What the engine sounds like, if it has recordings.
+    pub sound: Option<String>,
     /// Air drag: the force is `drag * v * |v|`.
     drag: f64,
     /// Rolling resistance at speed, N.
@@ -537,6 +545,7 @@ impl Vehicle {
             pattern,
             peak_torque: peak,
             engine_name: engine_def.name.clone(),
+            sound: engine_def.sound.clone(),
             drag: params.drag,
             rolling: params.rolling,
         })
@@ -691,6 +700,7 @@ mod tests {
             layout: Some(EngineLayout::V),
             redline_rpm: Some(5200.0),
             idle_rpm: Some(750.0),
+            sound: Some("test".to_owned()),
             inertia: Some(0.28),
             torque_curve: Some(vec![
                 (1000.0, 420.0),

@@ -1,0 +1,14 @@
+/// What the engine is doing right now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EngineState {
+    /// Engine speed, RPM.
+    pub rpm: f64,
+    /// How hard the engine works, 0 (closed throttle, overrun) to 1 (full throttle).
+    pub load: f64,
+    /// Running on its own. False while cranking or winding down after a stall.
+    pub running: bool,
+    /// The rev limiter is cutting fuel.
+    pub limiter: bool,
+    /// Overall level, 0 (silent) to 1.
+    pub level: f64,
+}

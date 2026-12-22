@@ -10,6 +10,14 @@ pub mod stock;
 // The engines and vehicles the plugin knows, from built-in data and the user's files.
 pub mod vehicles;
 
+// The game's own sound banks (phase 7), read from its audio folder.
+pub mod banks;
+
+// Which banks each model's engine sound uses.
+pub mod engine_banks;
+pub mod engine_recordings;
+pub mod engine_voices;
+
 // The stock handling read from the game's data files, for tools.
 pub mod stock_data;
 

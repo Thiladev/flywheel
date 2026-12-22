@@ -5,6 +5,7 @@
 
 [[engine]]
 id = "bowtie-jet-396"
+sound = "cutlass"
 name = "Bow-Tie Jet 396 V8"
 cylinders = 8
 layout = "v"
@@ -15,6 +16,7 @@ torque_curve = [[1000, 330], [2000, 410], [3000, 445], [3600, 450], [4400, 420],
 
 [[engine]]
 id = "bulick-3800"
+sound = "buick"
 name = "Bulick 3800 V6"
 cylinders = 6
 layout = "v"
@@ -25,6 +27,7 @@ torque_curve = [[1000, 220], [2000, 265], [3000, 295], [4000, 305], [5000, 280],
 
 [[engine]]
 id = "lampone-57"
+sound = "cobra"
 name = "Lampone 5.7 V12"
 cylinders = 12
 layout = "v"
@@ -35,6 +38,7 @@ torque_curve = [[1000, 320], [2000, 420], [3000, 485], [4000, 540], [5200, 580],
 
 [[engine]]
 id = "kummins-59"
+sound = "jalopy"
 name = "Kummins 5.9 Turbodiesel I6"
 cylinders = 6
 layout = "inline"
@@ -45,6 +49,7 @@ torque_curve = [[800, 300], [1200, 440], [1600, 540], [2000, 520], [2500, 470], 
 
 [[engine]]
 id = "navistan-dt466"
+sound = "macktruck"
 name = "Navistan DT466 Diesel I6"
 cylinders = 6
 layout = "inline"
@@ -55,6 +60,7 @@ torque_curve = [[800, 600], [1000, 950], [1300, 1166], [1700, 1090], [2200, 972]
 
 [[engine]]
 id = "honka-1100"
+sound = "sportsbike"
 name = "Honka 1100 V4"
 cylinders = 4
 layout = "v"
@@ -67,6 +73,7 @@ torque_curve = [[1500, 70], [3000, 85], [4500, 95], [6000, 105], [7500, 100], [8
 
 [[engine]]
 id = "bowtie-350"
+sound = "belair"
 name = "Bow-Tie 350 V8"
 cylinders = 8
 layout = "v"
@@ -77,6 +84,7 @@ torque_curve = [[1000, 275], [2000, 350], [3000, 375], [3600, 355], [4400, 310],
 
 [[engine]]
 id = "bowtie-305"
+sound = "pontiac"
 name = "Bow-Tie 305 V8"
 cylinders = 8
 layout = "v"
@@ -87,6 +95,7 @@ torque_curve = [[1000, 255], [2000, 335], [2400, 350], [3200, 340], [4000, 310],
 
 [[engine]]
 id = "tidy-16"
+sound = "90s"
 name = "Tidy 1.6 I4"
 cylinders = 4
 layout = "inline"
@@ -97,6 +106,7 @@ torque_curve = [[1000, 100], [2000, 122], [3000, 132], [4000, 140], [5200, 145],
 
 [[engine]]
 id = "subari-20t"
+sound = "90s"
 name = "Subari 2.0 Turbo Flat-4"
 cylinders = 4
 layout = "flat"
@@ -115,6 +125,7 @@ boost_load = [0.05, 0.35]   # small single turbo: full boost at a light load
 
 [[engine]]
 id = "nissen-rb26"
+sound = "90s"
 name = "Nissen RB26 Twin-Turbo I6"
 cylinders = 6
 layout = "inline"
@@ -133,6 +144,7 @@ boost_load = [0.1, 0.5]     # twin turbos, mid-sized
 
 [[engine]]
 id = "vyper-80"
+sound = "mustang"
 name = "Vyper 8.0 V10"
 cylinders = 10
 layout = "v"
@@ -143,6 +155,7 @@ torque_curve = [[1000, 380], [2000, 520], [3000, 600], [3700, 640], [4500, 610],
 
 [[engine]]
 id = "ferrero-29tt"
+sound = "cobra"
 name = "Ferrero 2.9 Twin-Turbo V8"
 cylinders = 8
 layout = "v"
@@ -161,6 +174,7 @@ boost_load = [0.2, 0.7]     # big turbos: the engine has to be pushed hard
 
 [[engine]]
 id = "ferrero-34"
+sound = "porsche"
 name = "Ferrero 3.4 V8"
 cylinders = 8
 layout = "v"
@@ -171,6 +185,7 @@ torque_curve = [[1000, 180], [2000, 230], [3000, 270], [4000, 310], [4800, 325],
 
 [[engine]]
 id = "porsh-36"
+sound = "porsche"
 name = "Porsh 3.6 Flat-6"
 cylinders = 6
 layout = "flat"
@@ -181,6 +196,7 @@ torque_curve = [[1000, 200], [2000, 255], [3000, 295], [4000, 320], [5000, 330],
 
 [[engine]]
 id = "bugwagen-16"
+sound = "vw_van"
 name = "Bugwagen 1.6 Flat-4"
 cylinders = 4
 layout = "flat"
@@ -191,6 +207,7 @@ torque_curve = [[800, 70], [1500, 95], [2200, 108], [3000, 105], [4000, 92], [46
 
 [[engine]]
 id = "honka-600"
+sound = "sportsbike"
 name = "Honka 600 I4"
 cylinders = 4
 layout = "inline"
@@ -201,6 +218,7 @@ torque_curve = [[3000, 45], [5000, 52], [7000, 58], [9000, 62], [10500, 66], [12
 
 [[engine]]
 id = "suzook-900"
+sound = "sportsbike"
 name = "Suzook 900 I4"
 cylinders = 4
 layout = "inline"
@@ -211,6 +229,7 @@ torque_curve = [[3000, 70], [5000, 85], [7000, 95], [9000, 100], [10500, 95], [1
 
 [[engine]]
 id = "twostroke-500"
+sound = "dirtbike"
 name = "Yamaka 500 Two-Stroke V4"
 cylinders = 4
 layout = "v"
@@ -221,6 +240,7 @@ torque_curve = [[3500, 20], [5000, 30], [6500, 48], [8000, 63], [8500, 66], [950
 
 [[engine]]
 id = "honka-250s"
+sound = "dirtbike"
 name = "Honka 250 Single"
 cylinders = 1
 layout = "inline"
@@ -231,6 +251,7 @@ torque_curve = [[3000, 16], [5000, 22], [7000, 25], [8500, 22], [10000, 17], [10
 
 [[engine]]
 id = "honka-400s"
+sound = "dirtbike"
 name = "Honka 400 Single"
 cylinders = 1
 layout = "inline"
@@ -241,6 +262,7 @@ torque_curve = [[3000, 28], [4500, 36], [6000, 41], [7500, 38], [8500, 30], [880
 
 [[engine]]
 id = "hardy-1340"
+sound = "vtwinbike"
 name = "Hardy 1340 V-Twin"
 cylinders = 2
 layout = "v"
@@ -253,6 +275,7 @@ torque_curve = [[1000, 80], [2000, 98], [3000, 105], [4000, 100], [5000, 85], [5
 
 [[engine]]
 id = "kummins-15"
+sound = "macktruck"
 name = "Kummins 15.0 Turbodiesel I6"
 cylinders = 6
 layout = "inline"
@@ -264,6 +287,7 @@ torque_curve = [[600, 900], [1000, 1900], [1200, 2200], [1500, 2150], [1800, 185
 
 [[engine]]
 id = "bowtie-54sc"
+sound = "hotrod"
 name = "Bow-Tie 5.4 Supercharged V8"
 cylinders = 8
 layout = "v"
@@ -275,6 +299,7 @@ torque_curve = [[1000, 400], [2000, 520], [3000, 640], [4000, 678], [4500, 678],
 
 [[engine]]
 id = "bowtie-race-358"
+sound = "heavy_v8"
 name = "Bow-Tie Racing 358 V8"
 cylinders = 8
 layout = "v"
@@ -286,6 +311,7 @@ torque_curve = [[3000, 430], [4500, 520], [6000, 585], [7000, 600], [8000, 575],
 
 [[engine]]
 id = "rotor-13"
+sound = "90s"
 name = "Rotor 1.3 Twin-Rotor"
 cylinders = 4 # firings per two turns of a two-rotor engine; the sound reads this
 layout = "rotary"
@@ -297,6 +323,7 @@ torque_curve = [[1000, 150], [2000, 170], [3000, 185], [4000, 200], [5500, 216],
 
 [[engine]]
 id = "rotor-13tt"
+sound = "90s"
 name = "Rotor 1.3 Twin-Turbo Twin-Rotor"
 cylinders = 4 # firings per two turns of a two-rotor engine; the sound reads this
 layout = "rotary"
@@ -317,6 +344,7 @@ boost_load = [0.1, 0.5]
 
 [[engine]]
 id = "scooter-50"
+sound = "scooter"
 name = "Scooter 50 Single"
 cylinders = 1
 layout = "inline"

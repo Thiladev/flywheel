@@ -11,6 +11,7 @@
 //! layout = "v"                     # "inline", "v", "flat" or "rotary"
 //! redline_rpm = 5200
 //! idle_rpm = 750
+//! sound = "cutlass" # the recordings the plugin plays for it (a name the game's plugin knows)
 //! inertia = 0.28                   # kg·m²
 //! torque_curve = [[1000, 420], [3200, 640], [5200, 470]]     # rpm, N·m
 //! [engine.turbo]                   # optional: the curve above is then the torque at full boost
@@ -111,6 +112,7 @@ struct EngineEntry {
     layout: Option<LayoutEntry>,
     redline_rpm: Option<f64>,
     idle_rpm: Option<f64>,
+    sound: Option<String>,
     inertia: Option<f64>,
     torque_curve: Option<Vec<(f64, f64)>>,
     turbo: Option<TurboEntry>,
@@ -124,6 +126,7 @@ impl EngineEntry {
             layout: self.layout.map(Into::into),
             redline_rpm: self.redline_rpm,
             idle_rpm: self.idle_rpm,
+            sound: self.sound.clone(),
             inertia: self.inertia,
             torque_curve: self.torque_curve.clone(),
             turbo: self.turbo.as_ref().map(TurboEntry::def),
