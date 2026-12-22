@@ -351,6 +351,8 @@ text = false
 # The camera drops back when the car pulls, dips under braking and nods at a shift; at speed its
 # view widens and the world trembles a little. 0 turns all of that off.
 strength = 1.0
+# Metres the chase views draw further from the car by 180 km/h, steadily with speed, 0 to 5.
+distance = 2.5
 # Metres the chase views sit higher than the game's, to see over the car, from 0 to 3.
 # With this and strength at 0, the game's camera is left exactly as it is.
 height = 0.6

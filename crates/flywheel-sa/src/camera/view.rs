@@ -29,15 +29,16 @@ impl View {
     #[must_use]
     pub fn tuning(self, settings: &CameraSettings) -> CameraTuning {
         // The bumper view stays on the bumper.
-        let (share, height) = match self {
-            Self::Chase => (settings.chase, settings.height),
-            Self::Bumper => (settings.bumper, 0.0),
+        let (share, height, distance) = match self {
+            Self::Chase => (settings.chase, settings.height, settings.distance),
+            Self::Bumper => (settings.bumper, 0.0, 0.0),
         };
         let share = settings.strength * share;
         CameraTuning {
             motion: share,
             shake: share * settings.shake,
             fov: settings.strength * settings.fov,
+            distance: settings.strength * distance,
             height,
         }
     }
@@ -66,6 +67,7 @@ mod tests {
         assert_eq!(bumper.fov, chase.fov);
         // Only the chase views are raised, with or without the motion.
         assert_eq!(bumper.height, 0.0);
+        assert_eq!(bumper.distance, 0.0);
         let still = CameraSettings {
             strength: 0.0,
             ..settings

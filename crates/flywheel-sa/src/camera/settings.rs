@@ -1,6 +1,7 @@
 const STRENGTH: (f64, f64) = (0.0, 3.0);
 const FOV: (f64, f64) = (0.0, 40.0);
 const HEIGHT: (f64, f64) = (0.0, 3.0);
+const DISTANCE: (f64, f64) = (0.0, 5.0);
 
 /// The `[camera]` section of `FlywheelSA.toml`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,6 +15,8 @@ pub struct CameraSettings {
     pub fov: f64,
     /// The tremble at speed, at a stall, a start and on the limiter.
     pub shake: f64,
+    /// Metres the chase views draw further from the car by full speed.
+    pub distance: f64,
     /// Metres the chase views sit above the game's, whatever the strength.
     pub height: f64,
 }
@@ -26,6 +29,7 @@ impl Default for CameraSettings {
             bumper: 0.35,
             fov: 18.0,
             shake: 1.0,
+            distance: 2.5,
             height: 0.6,
         }
     }
@@ -63,6 +67,7 @@ impl CameraSettings {
                 "bumper" => (&mut settings.bumper, STRENGTH),
                 "fov" => (&mut settings.fov, FOV),
                 "shake" => (&mut settings.shake, STRENGTH),
+                "distance" => (&mut settings.distance, DISTANCE),
                 "height" => (&mut settings.height, HEIGHT),
                 _ => {
                     warnings.push(format!("camera.{key} is not a known setting"));

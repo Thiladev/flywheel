@@ -4,6 +4,7 @@ const TUNING: CameraTuning = CameraTuning {
     motion: 1.0,
     shake: 1.0,
     fov: 18.0,
+    distance: 0.0,
     height: 0.0,
 };
 
@@ -79,6 +80,29 @@ fn the_camera_rises_gently_to_its_height() {
     assert!(first > 0.0 && first < 0.1, "{first}");
     let settled = (0..180).map(|_| frame()).last().unwrap();
     assert!((settled - 1.2).abs() < 0.001, "{settled}");
+}
+
+#[test]
+fn the_camera_draws_further_off_the_faster_the_car_goes() {
+    let far = CameraTuning {
+        distance: 1.2,
+        ..TUNING
+    };
+    let after = |motion: &mut CameraMotion, speed: f64, frames: u32| {
+        (0..frames)
+            .map(|_| motion.advance(speed, cues(4), 1.0 / 60.0, &far).away)
+            .last()
+            .unwrap()
+    };
+    let at = |speed: f64| after(&mut CameraMotion::default(), speed, 300);
+    assert_eq!(at(0.0), 0.0);
+    assert!((at(25.0) - 0.6).abs() < 0.01, "{}", at(25.0));
+    assert!((at(50.0) - 1.2).abs() < 0.01, "{}", at(50.0));
+    assert!((at(70.0) - 1.2).abs() < 0.01, "{}", at(70.0));
+    // A crash brings it in gently.
+    let mut motion = CameraMotion::default();
+    after(&mut motion, 50.0, 300);
+    assert!(after(&mut motion, 0.0, 6) > 0.9);
 }
 
 #[test]
@@ -197,6 +221,7 @@ fn a_pause_holds_the_camera_and_zero_strength_leaves_it_alone() {
         motion: 0.0,
         shake: 0.0,
         fov: 0.0,
+        distance: 0.0,
         height: 0.0,
     };
     let still = motion.advance(30.0, cues(3), 1.0 / 60.0, &off);

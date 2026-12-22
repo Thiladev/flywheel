@@ -56,6 +56,10 @@ impl Pose {
         // Left behind the car, whichever way the camera looks, and raised.
         let mut position = mix(self.position, 1.0, heading, -nudge.back as f32);
         position[2] += nudge.lift as f32;
+        // Further off is away from the car, also for a view that looks back at it.
+        let off = [position[0] - car[0], position[1] - car[1], 0.0];
+        let length = off[0].hypot(off[1]).max(1e-3);
+        position = mix(position, 1.0, off, nudge.away as f32 / length);
 
         // The nod is the body's: a view looking backwards tips the other way, one looking
         // sideways not at all.
@@ -154,6 +158,28 @@ mod tests {
             let at = mix(raised.position, 1.0, raised.forward, 15.0);
             assert!((at[2] - 30.0).abs() < 0.1, "{at:?}");
         }
+    }
+
+    #[test]
+    fn further_off_is_away_from_the_car_on_either_side_of_it() {
+        let nudge = Nudge {
+            away: 1.0,
+            ..Nudge::default()
+        };
+        // Behind the car (which is at y = 26), and ahead of it looking back.
+        assert_eq!(
+            LEVEL.nudged(CAR, NORTH, &nudge).position,
+            [10.0, 19.0, 30.0]
+        );
+        let ahead = Pose {
+            position: [10.0, 32.0, 30.0],
+            forward: [0.0, -1.0, 0.0],
+            ..LEVEL
+        };
+        assert_eq!(
+            ahead.nudged(CAR, NORTH, &nudge).position,
+            [10.0, 33.0, 30.0]
+        );
     }
 
     #[test]

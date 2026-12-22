@@ -22,6 +22,10 @@ const NOD_LIMITS: (f64, f64) = (-0.025, 0.035);
 const SHIFT_SPEED: f64 = 2.0;
 /// The view widens between these speeds, m/s, and the tremble grows between the others.
 const WIDEN: (f64, f64) = (5.0, 50.0);
+/// The speed, m/s, by which the camera is at its furthest, and how quickly it gets to the
+/// distance of the speed, s: a crash must not snap it in.
+const FURTHEST: f64 = 50.0;
+const DISTANCE_TIME: f64 = 0.5;
 const TREMBLE: (f64, f64) = (17.0, 55.0);
 /// The extra widening under hard acceleration, as a share of the widening at full speed, and the
 /// acceleration that gives all of it.
@@ -50,6 +54,7 @@ pub struct CameraMotion {
     back: Spring,
     nod: Spring,
     fov: f64,
+    away: f64,
     lift: f64,
     jolt: f64,
     clock: f64,
@@ -65,6 +70,7 @@ impl Default for CameraMotion {
             back: Spring::new(9.0, 0.55),
             nod: Spring::new(13.0, 0.45),
             fov: 0.0,
+            away: 0.0,
             lift: 0.0,
             jolt: 0.0,
             clock: 0.0,
@@ -124,6 +130,8 @@ impl CameraMotion {
         let widen = rise(speed.abs(), WIDEN) + PUNCH.0 * (self.felt / PUNCH.1).clamp(0.0, 1.0);
         self.fov += (widen - self.fov) * (1.0 - (-dt / WIDEN_TIME).exp());
 
+        let away = (speed.abs() / FURTHEST).min(1.0) * tuning.distance;
+        self.away += (away - self.away) * (1.0 - (-dt / DISTANCE_TIME).exp());
         self.lift += (tuning.height - self.lift) * (1.0 - (-dt / LIFT_TIME).exp());
         let limiter = if cues.limiter { LIMITER_TREMBLE } else { 0.0 };
         let tremble = ramp(speed.abs(), TREMBLE) + JOLT_TREMBLE * self.jolt + limiter;
@@ -133,6 +141,7 @@ impl CameraMotion {
             nod: nod * tuning.motion,
             tremor_pitch: TREMOR_PITCH * tremble * jitter(self.clock, 1),
             tremor_yaw: TREMOR_YAW * tremble * jitter(self.clock, 2),
+            away: self.away,
             lift: self.lift,
             fov: self.fov * tuning.fov,
         };
