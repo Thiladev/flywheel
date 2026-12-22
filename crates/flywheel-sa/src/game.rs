@@ -49,13 +49,32 @@ pub struct HandlingData {
     _pad3: [u8; 0xE0 - 0x98],
 }
 
+/// The start of a `CMatrix`.
+#[repr(C)]
+pub struct Matrix {
+    pub right: [f32; 3],
+    _flags: u32,
+    /// Of length 1.
+    pub forward: [f32; 3],
+    _flags1: u32,
+    pub up: [f32; 3],
+    _flags2: u32,
+    pub position: [f32; 3],
+}
+
 /// The start of `CVehicle` (through `CEntity` and `CPhysical`).
 #[repr(C)]
 pub struct Vehicle {
-    _pad0: [u8; 0x22],
+    _pad11: [u8; 0x14],
+    /// `CPlaceable::m_matrix`: where the vehicle is and which way it faces.
+    pub matrix: *const Matrix,
+    _pad0: [u8; 0x22 - 0x18],
     /// `CEntity::m_nModelIndex`.
     pub model_index: i16,
-    _pad1: [u8; 0x58 - 0x24],
+    _pad10: [u8; 0x44 - 0x24],
+    /// `CPhysical::m_vecMoveSpeed`, game units per time step.
+    pub move_speed: [f32; 3],
+    _pad1: [u8; 0x58 - 0x50],
     /// `CPhysical::m_vecTurnSpeed.z`: yaw rate.
     pub turn_speed_z: f32,
     _pad2: [u8; 0x94 - 0x5C],
@@ -133,6 +152,10 @@ const _: () = {
     assert!(offset_of!(HandlingData, transmission) == 0x2C);
     assert!(offset_of!(HandlingData, brake_deceleration) == 0x94);
 
+    assert!(offset_of!(Matrix, forward) == 0x10);
+    assert!(offset_of!(Matrix, position) == 0x30);
+    assert!(offset_of!(Vehicle, matrix) == 0x14);
+    assert!(offset_of!(Vehicle, move_speed) == 0x44);
     assert!(offset_of!(Vehicle, model_index) == 0x22);
     assert!(offset_of!(Vehicle, turn_speed_z) == 0x58);
     assert!(offset_of!(Vehicle, velocity_frequency) == 0x94);

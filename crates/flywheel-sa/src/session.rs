@@ -12,6 +12,7 @@ use flywheel_drivetrain::{
 use crate::derive::{UNITS_TO_MS, build_tuned};
 use crate::hud::Dashboard;
 use crate::stock::VehicleInfo;
+use flywheel_camera::Cues;
 
 /// The largest air resistance a vehicle can plausibly have (the stock cars are around 0.002). A
 /// value outside 0 to this is not read as air resistance, and nothing is given back for it.
@@ -408,6 +409,16 @@ impl Session {
         } else {
             self.notice.as_ref().map(|(text, _)| text.clone())
         }
+    }
+
+    /// What the camera motion feels of the drivetrain. `None` before the first frame.
+    pub fn cues(&self) -> Option<Cues> {
+        let output = self.last.as_ref()?;
+        Some(Cues {
+            gear: output.target_gear,
+            engine_running: output.engine_running,
+            limiter: output.limiter_active,
+        })
     }
 
     /// What the HUD shows. `None` before the first frame.

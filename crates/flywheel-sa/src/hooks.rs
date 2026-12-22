@@ -10,11 +10,14 @@ use std::{
     time::Instant,
 };
 
+use flywheel_camera::Cues;
 use flywheel_drivetrain::GearboxType;
 use retour::GenericDetour;
 
 use crate::{
     api,
+    camera::CameraSettings,
+    camera_hook,
     derive::{UNITS_TO_MS, class_for_vehicle_type},
     devices::Devices,
     game::{Transmission, Vehicle},
@@ -94,6 +97,7 @@ struct Input {
     devices: Devices,
     mapper: Mapper,
     hud: HudSettings,
+    camera: CameraSettings,
 }
 
 impl Input {
@@ -121,7 +125,12 @@ impl Input {
         };
         let (bindings, warnings) = Bindings::parse(&text);
         let (hud, hud_warnings) = HudSettings::parse(&text);
-        for warning in warnings.into_iter().chain(hud_warnings) {
+        let (camera, camera_warnings) = CameraSettings::parse(&text);
+        for warning in warnings
+            .into_iter()
+            .chain(hud_warnings)
+            .chain(camera_warnings)
+        {
             tracing::warn!("{CONFIG_FILE}: {warning}");
         }
         tracing::info!(
@@ -140,6 +149,7 @@ impl Input {
             devices: Devices::new(),
             mapper: Mapper::new(bindings),
             hud,
+            camera,
         }
     }
 }
@@ -197,7 +207,29 @@ impl Flywheel {
     }
 }
 
-/// Install both hooks. Call once, from the game's address space.
+/// What the camera motion needs while Flywheel drives the player's car.
+pub(crate) struct CameraScene {
+    pub(crate) settings: CameraSettings,
+    pub(crate) car: *mut Vehicle,
+    pub(crate) cues: Cues,
+}
+
+pub(crate) fn camera_scene() -> Option<CameraScene> {
+    let car = api::find_player_vehicle();
+    let flywheel = flywheel();
+    let settings = flywheel.input.as_ref()?.camera;
+    let active = flywheel
+        .session
+        .as_ref()
+        .filter(|active| active.car == car as usize)?;
+    Some(CameraScene {
+        settings,
+        car,
+        cues: active.session.cues()?,
+    })
+}
+
+/// Install the hooks. Call once, from the game's address space.
 pub fn install() -> Result<(), retour::Error> {
     // SAFETY: the addresses are the 1.0 US functions with exactly these signatures, and
     // the detours below keep them.
@@ -222,7 +254,7 @@ pub fn install() -> Result<(), retour::Error> {
             hud.enable()?;
         }
     }
-    Ok(())
+    camera_hook::install()
 }
 
 unsafe extern "fastcall" fn drive_detour(

@@ -25,6 +25,9 @@ pub mod stock_data;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod input;
 
+// The camera motion's side that needs no game, tested on any host.
+pub mod camera;
+
 // The HUD, drawn on a canvas the plugin and the preview example provide.
 pub mod hud;
 
@@ -45,8 +48,12 @@ mod api;
 #[cfg(all(windows, target_pointer_width = "32"))]
 mod audio;
 #[cfg(all(windows, target_pointer_width = "32"))]
+mod camera_hook;
+#[cfg(all(windows, target_pointer_width = "32"))]
 mod devices;
-#[cfg(windows)]
+#[cfg(all(windows, target_pointer_width = "32"))]
+mod game_camera;
+#[cfg(all(windows, target_pointer_width = "32"))]
 mod game_canvas;
 #[cfg(all(windows, target_pointer_width = "32"))]
 mod hooks;

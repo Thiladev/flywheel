@@ -346,6 +346,19 @@ position = "bottom-right"
 scale = 1.0
 # true also writes the controls and the drivetrain's numbers as text on the left.
 text = false
+
+[camera]
+# The camera drops back when the car pulls, dips under braking and nods at a shift; at speed its
+# view widens and the world trembles a little. 0 leaves the game's camera exactly as it is.
+strength = 1.0
+# The share of it in the chase views and in the bumper view. Cinematic views are never touched.
+chase = 1.0
+bumper = 0.35
+# Degrees the view widens by at 180 km/h, from 0 (never) to 40, most of it by 100 km/h.
+# The game's own view is about 70.
+fov = 18
+# The tremble from about 60 km/h, and at a stall, a start and on the limiter, 0 to 3.
+shake = 1.0
 "##;
 
 impl Default for Bindings {
@@ -390,8 +403,8 @@ impl Bindings {
             }
         };
         for (key, value) in &table {
-            // `[hud]` is read by `HudSettings`.
-            if key == "hud" {
+            // `[hud]` and `[camera]` are read by their own settings.
+            if key == "hud" || key == "camera" {
                 continue;
             }
             if key != "input" {

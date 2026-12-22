@@ -1,0 +1,9 @@
+[package]
+name = "flywheel-camera"
+description = "Game-agnostic camera motion: what a driver's body feels, as nudges to the camera."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+flywheel-drivetrain.workspace = true

@@ -95,18 +95,28 @@ pub fn screen_size() -> (f32, f32) {
     }
 }
 
+/// Whether a cutscene or another widescreen view is on (`TheCamera.m_bWideScreenOn`).
+pub fn widescreen() -> bool {
+    // SAFETY: a byte-sized flag in the exe's data.
+    unsafe { ptr::read(0xB6F065 as *const u8) != 0 }
+}
+
+/// Whether the game is paused (`CTimer::m_CodePause` and `m_UserPause`).
+pub fn paused() -> bool {
+    // SAFETY: byte-sized flags in the exe's data.
+    unsafe { ptr::read(0xB7CB48 as *const u8) != 0 || ptr::read(0xB7CB49 as *const u8) != 0 }
+}
+
 /// Whether the game is showing its own HUD: not in a cutscene or other widescreen view, and not
 /// turned off in the options or by a mission script.
 pub fn hud_visible() -> bool {
-    /// `TheCamera.m_bWideScreenOn`.
-    const WIDESCREEN: usize = 0xB6F065;
     /// `FrontEndMenuManager.m_bHudOn`.
     const HUD_ON: usize = 0xBA6769;
     /// `CTheScripts::bDisplayHud`.
     const SCRIPT_DISPLAY_HUD: usize = 0xA444A0;
     // SAFETY: byte-sized flags in the exe's data.
     unsafe {
-        ptr::read(WIDESCREEN as *const u8) == 0
+        !widescreen()
             && ptr::read(HUD_ON as *const u8) != 0
             && ptr::read(SCRIPT_DISPLAY_HUD as *const u8) != 0
     }
