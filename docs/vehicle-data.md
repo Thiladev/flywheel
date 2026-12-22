@@ -19,7 +19,13 @@ A `mass` entry (kg) sets the mass the simulation moves. Bikes use it: the game g
 use the bike and its rider.
 
 An engine that gives a torque curve is used **as it is**: the vehicle pulls away as hard as that
-engine does, not as hard as the stock game. The top speed stays a ceiling at the stock one.
+engine does, not as hard as the stock game. The top speed stays a ceiling at the stock one unless
+the entry gives a `top_speed` (km/h, on an archetype or a vehicle): the drag is then chosen so that
+full throttle settles there, which is how a car goes faster than the game lets it. The gearing has
+to reach it: the top gear's redline speed is the limit, so a fast car needs a tall enough top gear
+(the supercars, the sport coupes and the sport bikes have an overdrive for it). Every built-in
+archetype has a real-world figure, and the vehicles with a notable one (supercars, police cars,
+trucks that are speed-limited, the rotaries) their own.
 
 ## Turbos
 

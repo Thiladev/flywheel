@@ -3,12 +3,14 @@
 
 [[archetype]]
 id = "muscle"
+top_speed = 210
 wheel_radius = 0.34
 [archetype.gearbox]
 final_drive = 3.42
 
 [[archetype]]
 id = "family-sedan"
+top_speed = 195
 engine = "bulick-3800"
 wheel_radius = 0.32
 [archetype.gearbox]
@@ -18,24 +20,28 @@ final_drive = 2.84
 
 [[archetype]]
 id = "supercar"
+top_speed = 300
 wheel_radius = 0.34
 [archetype.gearbox]
 final_drive = 4.0
 
 [[archetype]]
 id = "pickup-diesel"
+top_speed = 170
 wheel_radius = 0.39
 [archetype.gearbox]
 final_drive = 3.54
 
 [[archetype]]
 id = "city-bus"
+top_speed = 115
 wheel_radius = 0.50
 [archetype.gearbox]
 final_drive = 4.1
 
 [[archetype]]
 id = "touring-bike"
+top_speed = 230
 wheel_radius = 0.31
 mass = 385
 [archetype.gearbox]
@@ -45,6 +51,7 @@ final_drive = 5.0
 
 [[archetype]]
 id = "american-sedan"
+top_speed = 180
 engine = "bowtie-305"
 wheel_radius = 0.33
 [archetype.gearbox]
@@ -54,6 +61,7 @@ final_drive = 3.08
 
 [[archetype]]
 id = "american-coupe"
+top_speed = 200
 engine = "bowtie-350"
 wheel_radius = 0.34
 [archetype.gearbox]
@@ -63,6 +71,7 @@ final_drive = 3.42
 
 [[archetype]]
 id = "compact-hatch"
+top_speed = 175
 engine = "tidy-16"
 wheel_radius = 0.29
 [archetype.gearbox]
@@ -72,15 +81,17 @@ final_drive = 3.94
 
 [[archetype]]
 id = "sport-turbo"
+top_speed = 250
 engine = "subari-20t"
 wheel_radius = 0.32
 [archetype.gearbox]
-forward = [3.63, 2.19, 1.54, 1.21, 1.00]
+forward = [3.63, 2.19, 1.54, 1.21, 1.00, 0.77]
 reverse = 3.5
 final_drive = 4.11
 
 [[archetype]]
 id = "suv-4wd"
+top_speed = 180
 engine = "bowtie-350"
 wheel_radius = 0.38
 [archetype.gearbox]
@@ -90,6 +101,7 @@ final_drive = 4.10
 
 [[archetype]]
 id = "sport-bike"
+top_speed = 250
 engine = "honka-600"
 wheel_radius = 0.31
 mass = 265
@@ -100,6 +112,7 @@ final_drive = 6.0
 
 [[archetype]]
 id = "dirt-bike"
+top_speed = 140
 engine = "honka-250s"
 wheel_radius = 0.34
 mass = 185
@@ -110,6 +123,7 @@ final_drive = 7.5
 
 [[archetype]]
 id = "cruiser-bike"
+top_speed = 175
 engine = "hardy-1340"
 wheel_radius = 0.34
 mass = 400
@@ -122,6 +136,7 @@ final_drive = 3.3
 
 [[archetype]]
 id = "van-v8"
+top_speed = 150
 engine = "bowtie-305"
 wheel_radius = 0.36
 [archetype.gearbox]
@@ -131,6 +146,7 @@ final_drive = 3.73
 
 [[archetype]]
 id = "pickup-v6"
+top_speed = 170
 engine = "bulick-3800"
 wheel_radius = 0.36
 [archetype.gearbox]
@@ -140,6 +156,7 @@ final_drive = 3.73
 
 [[archetype]]
 id = "medium-truck"
+top_speed = 130
 engine = "navistan-dt466"
 wheel_radius = 0.46
 [archetype.gearbox]
@@ -149,6 +166,7 @@ final_drive = 4.56
 
 [[archetype]]
 id = "heavy-truck"
+top_speed = 115
 engine = "kummins-15"
 wheel_radius = 0.52
 [archetype.gearbox]
@@ -158,6 +176,7 @@ final_drive = 3.9
 
 [[archetype]]
 id = "rotary-coupe"
+top_speed = 245
 engine = "rotor-13"
 wheel_radius = 0.33
 [archetype.gearbox]
@@ -167,6 +186,7 @@ final_drive = 4.44
 
 [[archetype]]
 id = "stock-racer"
+top_speed = 280
 engine = "bowtie-race-358"
 wheel_radius = 0.35
 [archetype.gearbox]
@@ -176,6 +196,7 @@ final_drive = 4.0
 
 [[archetype]]
 id = "buggy"
+top_speed = 130
 engine = "bugwagen-16"
 wheel_radius = 0.36
 [archetype.gearbox]
@@ -187,6 +208,7 @@ final_drive = 4.86
 # and its rider.
 [[archetype]]
 id = "scooter"
+top_speed = 65
 engine = "scooter-50"
 wheel_radius = 0.21
 mass = 165

@@ -23,12 +23,13 @@ reverse = 2.38
 
 [[vehicle]]
 model = 411
+top_speed = 330
 name = "infernus"
 inspired_by = "early 90s mid-engine V12 supercar"
 archetype = "supercar"
 engine = "lampone-57"
 [vehicle.gearbox]
-forward = [2.50, 1.68, 1.24, 0.98, 0.80]
+forward = [2.50, 1.68, 1.24, 0.98, 0.80, 0.70]
 reverse = 2.70
 
 [[vehicle]]
@@ -53,6 +54,7 @@ reverse = 4.80
 
 [[vehicle]]
 model = 523
+top_speed = 205
 name = "hpv1000"
 inspired_by = "sport-touring police motorcycle"
 archetype = "touring-bike"
@@ -65,9 +67,12 @@ reverse = 3.9
 
 [[vehicle]]
 model = 402
+top_speed = 240
 name = "buffalo"
 inspired_by = "modern V8 muscle coupe"
 archetype = "american-coupe"
+[vehicle.gearbox]
+forward = [2.52, 1.88, 1.46, 1.00, 0.84]
 
 [[vehicle]]
 model = 518
@@ -241,12 +246,14 @@ archetype = "family-sedan"
 
 [[vehicle]]
 model = 426
+top_speed = 210
 name = "premier"
 inspired_by = "mid-size family sedan"
 archetype = "family-sedan"
 
 [[vehicle]]
 model = 405
+top_speed = 230
 name = "sentinel"
 inspired_by = "mid-size executive sedan"
 archetype = "family-sedan"
@@ -307,18 +314,21 @@ archetype = "sport-turbo"
 
 [[vehicle]]
 model = 565
+top_speed = 230
 name = "flash"
 inspired_by = "turbo sport hatchback"
 archetype = "sport-turbo"
 
 [[vehicle]]
 model = 589
+top_speed = 220
 name = "club"
 inspired_by = "sport compact coupe"
 archetype = "sport-turbo"
 
 [[vehicle]]
 model = 562
+top_speed = 280
 name = "elegy"
 inspired_by = "twin-turbo six sport coupe"
 archetype = "sport-turbo"
@@ -326,6 +336,7 @@ engine = "nissen-rb26"
 
 [[vehicle]]
 model = 429
+top_speed = 290
 name = "banshee"
 inspired_by = "large V10 sports car"
 archetype = "supercar"
@@ -337,34 +348,37 @@ final_drive = 3.07
 
 [[vehicle]]
 model = 451
+top_speed = 320
 name = "turismo"
 inspired_by = "twin-turbo V8 supercar"
 archetype = "supercar"
 engine = "ferrero-29tt"
 [vehicle.gearbox]
-forward = [2.85, 1.95, 1.43, 1.10, 0.88]
+forward = [2.85, 1.95, 1.43, 1.10, 0.88, 0.76]
 reverse = 3.0
 final_drive = 3.8
 
 [[vehicle]]
 model = 415
+top_speed = 270
 name = "cheetah"
 inspired_by = "V8 sports car"
 archetype = "supercar"
 engine = "ferrero-34"
 [vehicle.gearbox]
-forward = [2.90, 1.90, 1.40, 1.10, 0.90]
+forward = [2.90, 1.90, 1.40, 1.10, 0.90, 0.80]
 reverse = 3.1
 final_drive = 4.2
 
 [[vehicle]]
 model = 480
+top_speed = 280
 name = "comet"
 inspired_by = "rear-engined flat-six sports coupe"
 archetype = "supercar"
 engine = "porsh-36"
 [vehicle.gearbox]
-forward = [3.82, 2.26, 1.64, 1.28, 1.03]
+forward = [3.82, 2.26, 1.64, 1.28, 1.03, 0.92]
 reverse = 3.28
 final_drive = 3.44
 
@@ -376,12 +390,14 @@ archetype = "suv-4wd"
 
 [[vehicle]]
 model = 495
+top_speed = 150
 name = "sandking"
 inspired_by = "off-road four-wheel-drive"
 archetype = "suv-4wd"
 
 [[vehicle]]
 model = 470
+top_speed = 140
 name = "patriot"
 inspired_by = "military four-wheel-drive"
 archetype = "suv-4wd"
@@ -393,7 +409,7 @@ inspired_by = "large diesel four-wheel-drive"
 archetype = "suv-4wd"
 engine = "kummins-59"
 [vehicle.gearbox]
-forward = [3.51, 1.90, 1.00, 0.72]
+forward = [3.51, 1.90, 1.00, 0.72, 0.63]
 reverse = 3.6
 
 [[vehicle]]
@@ -408,6 +424,7 @@ reverse = 5.63
 
 [[vehicle]]
 model = 478
+top_speed = 160
 name = "walton"
 inspired_by = "diesel pickup"
 archetype = "pickup-diesel"
@@ -418,6 +435,7 @@ reverse = 5.63
 
 [[vehicle]]
 model = 543
+top_speed = 160
 name = "sadler"
 inspired_by = "diesel pickup"
 archetype = "pickup-diesel"
@@ -428,6 +446,7 @@ reverse = 5.63
 
 [[vehicle]]
 model = 483
+top_speed = 120
 name = "camper"
 inspired_by = "air-cooled camper van"
 archetype = "family-sedan"
@@ -439,16 +458,22 @@ final_drive = 4.86
 
 [[vehicle]]
 model = 461
+top_speed = 250
 name = "pcj600"
 inspired_by = "600 cc sport bike"
 archetype = "sport-bike"
+[vehicle.gearbox]
+forward = [2.62, 1.94, 1.56, 1.32, 1.14, 1.01]
 
 [[vehicle]]
 model = 521
+top_speed = 270
 name = "fcr900"
 inspired_by = "900 cc sport bike"
 archetype = "sport-bike"
 engine = "suzook-900"
+[vehicle.gearbox]
+forward = [2.62, 1.94, 1.56, 1.32, 1.14, 0.84]
 
 [[vehicle]]
 model = 522
@@ -456,6 +481,8 @@ name = "nrg500"
 inspired_by = "500 cc two-stroke race replica"
 archetype = "sport-bike"
 engine = "twostroke-500"
+[vehicle.gearbox]
+forward = [2.62, 1.94, 1.56, 1.32, 1.14, 0.78]
 
 [[vehicle]]
 model = 468
@@ -465,6 +492,7 @@ archetype = "dirt-bike"
 
 [[vehicle]]
 model = 581
+top_speed = 150
 name = "bf400"
 inspired_by = "400 cc enduro bike"
 archetype = "dirt-bike"
@@ -492,6 +520,7 @@ archetype = "american-coupe"
 
 [[vehicle]]
 model = 541
+top_speed = 330
 name = "bullet"
 inspired_by = "2000s supercharged V8 supercar"
 archetype = "supercar"
@@ -503,6 +532,7 @@ final_drive = 3.6
 
 [[vehicle]]
 model = 506
+top_speed = 290
 name = "super gt"
 inspired_by = "V12 grand tourer"
 archetype = "supercar"
@@ -582,6 +612,7 @@ engine = "bowtie-305"
 
 [[vehicle]]
 model = 558
+top_speed = 250
 name = "uranus"
 inspired_by = "90s twin-turbo rotary sports coupe"
 archetype = "rotary-coupe"
@@ -589,12 +620,14 @@ engine = "rotor-13tt"
 
 [[vehicle]]
 model = 477
+top_speed = 235
 name = "zr350"
 inspired_by = "2000s rotary sports coupe"
 archetype = "rotary-coupe"
 
 [[vehicle]]
 model = 579
+top_speed = 200
 name = "huntley"
 inspired_by = "luxury V8 SUV"
 archetype = "suv-4wd"
@@ -625,6 +658,7 @@ archetype = "stock-racer"
 
 [[vehicle]]
 model = 500
+top_speed = 150
 name = "mesa"
 inspired_by = "compact 4x4 SUV"
 archetype = "suv-4wd"
@@ -656,18 +690,21 @@ archetype = "american-sedan"
 
 [[vehicle]]
 model = 420
+top_speed = 170
 name = "taxi"
 inspired_by = "American sedan taxi"
 archetype = "american-sedan"
 
 [[vehicle]]
 model = 438
+top_speed = 160
 name = "cabbie"
 inspired_by = "American sedan taxi"
 archetype = "american-sedan"
 
 [[vehicle]]
 model = 409
+top_speed = 150
 name = "stretch"
 inspired_by = "stretch limousine"
 archetype = "american-sedan"
@@ -675,6 +712,7 @@ engine = "bowtie-350"
 
 [[vehicle]]
 model = 442
+top_speed = 150
 name = "romero"
 inspired_by = "hearse"
 archetype = "american-sedan"
@@ -682,24 +720,28 @@ engine = "bowtie-350"
 
 [[vehicle]]
 model = 596
+top_speed = 200
 name = "police ls"
 inspired_by = "police interceptor sedan"
 archetype = "american-sedan"
 
 [[vehicle]]
 model = 597
+top_speed = 200
 name = "police sf"
 inspired_by = "police interceptor sedan"
 archetype = "american-sedan"
 
 [[vehicle]]
 model = 598
+top_speed = 200
 name = "police lv"
 inspired_by = "police interceptor sedan"
 archetype = "american-sedan"
 
 [[vehicle]]
 model = 599
+top_speed = 180
 name = "police ranger"
 inspired_by = "police SUV"
 archetype = "suv-4wd"
@@ -719,24 +761,28 @@ engine = "bowtie-350"
 
 [[vehicle]]
 model = 427
+top_speed = 135
 name = "enforcer"
 inspired_by = "armoured SWAT truck"
 archetype = "medium-truck"
 
 [[vehicle]]
 model = 428
+top_speed = 120
 name = "securicar"
 inspired_by = "armoured van"
 archetype = "medium-truck"
 
 [[vehicle]]
 model = 528
+top_speed = 125
 name = "fbi truck"
 inspired_by = "armoured truck"
 archetype = "medium-truck"
 
 [[vehicle]]
 model = 601
+top_speed = 125
 name = "swat van"
 inspired_by = "armoured SWAT van"
 archetype = "medium-truck"
@@ -803,12 +849,14 @@ engine = "bulick-3800"
 
 [[vehicle]]
 model = 423
+top_speed = 110
 name = "mr whoopee"
 inspired_by = "ice cream van"
 archetype = "van-v8"
 
 [[vehicle]]
 model = 508
+top_speed = 130
 name = "journey"
 inspired_by = "motorhome"
 archetype = "van-v8"
@@ -848,6 +896,7 @@ engine = "kummins-59"
 
 [[vehicle]]
 model = 588
+top_speed = 110
 name = "hotdog"
 inspired_by = "hot dog van"
 archetype = "medium-truck"
@@ -879,6 +928,7 @@ archetype = "medium-truck"
 
 [[vehicle]]
 model = 525
+top_speed = 130
 name = "towtruck"
 inspired_by = "tow truck"
 archetype = "pickup-diesel"
@@ -905,24 +955,28 @@ archetype = "heavy-truck"
 
 [[vehicle]]
 model = 403
+top_speed = 110
 name = "linerunner"
 inspired_by = "semi tractor"
 archetype = "heavy-truck"
 
 [[vehicle]]
 model = 514
+top_speed = 110
 name = "tanker"
 inspired_by = "semi tractor"
 archetype = "heavy-truck"
 
 [[vehicle]]
 model = 515
+top_speed = 110
 name = "roadtrain"
 inspired_by = "semi tractor"
 archetype = "heavy-truck"
 
 [[vehicle]]
 model = 437
+top_speed = 130
 name = "coach"
 inspired_by = "touring coach"
 archetype = "heavy-truck"

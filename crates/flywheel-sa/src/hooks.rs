@@ -371,7 +371,7 @@ fn drive_with_flywheel(
     flywheel.controls.shift = flywheel_drivetrain::ShiftRequest::None;
     let active = flywheel.session.as_mut()?;
     // SAFETY: `car` is the live player vehicle.
-    let air_resistance = unsafe { (*car).air_resistance };
+    let air_resistance = unsafe { (*car).air_resistance } * api::extra_air_resistance();
     let response = active.session.drive(
         api::time_step(),
         gas,

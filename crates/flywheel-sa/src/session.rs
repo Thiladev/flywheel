@@ -113,6 +113,8 @@ pub struct Session {
     previous: Option<(f64, f64)>,
     /// Deceleration the game adds that the simulation did not ask for, m/s² (negative slows).
     residual: f64,
+    /// The air resistance the game was taking from the vehicle at the last frame.
+    air_resistance: f32,
 }
 
 impl Session {
@@ -156,6 +158,7 @@ impl Session {
             gas: 0.0,
             previous: None,
             residual: 0.0,
+            air_resistance: 0.0,
         })
     }
 
@@ -305,6 +308,7 @@ impl Session {
         };
         // The game slows the vehicle by its own air resistance after this thrust. The simulation
         // has its own drag, fitted to the stock top speed, so the game's is given back.
+        self.air_resistance = air_resistance;
         let given_back = air_resistance_loss(velocity, air_resistance, time_step);
         let delta_v = delta_v + given_back;
         let returned = if delta_v.is_finite() {
@@ -372,7 +376,7 @@ impl Session {
         vec![format!(
             "flywheel rpm={:.0} gear={:?} clutch={:.2} throttle={:.2} speed_kmh={:.1} \
              wheel_torque={:.0} returned={:.5} locked={} running={} gas={:.2} assist={:.2} \
-             game_decel={:.1} boost={:.2} limiter={} slip={:.0}",
+             game_decel={:.1} air={:.5} boost={:.2} limiter={} slip={:.0}",
             output.engine_rpm(),
             output.target_gear,
             self.pedals.clutch(),
@@ -385,6 +389,7 @@ impl Session {
             self.gas,
             self.pedals.assist(),
             self.residual,
+            self.air_resistance,
             output.boost,
             output.limiter_active,
             output.slip_speed * 9.549,

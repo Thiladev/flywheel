@@ -209,7 +209,9 @@ Implemented, with no dependencies and `#![forbid(unsafe_code)]`. 33 unit tests, 
 
 **To test:** keyboard (as in Phase 4, plus the brake no longer reversing the car), then a controller, then a wheel. Send `FlywheelSA.log`; it lists the parsed bindings and any warnings.
 
-### Phase 6: Per-vehicle configuration
+### Phase 6: Per-vehicle configuration (done)
+
+Marked done by the user. What was not built is listed under "Left for later" at the end of this phase.
 
 #### Step 1, done first at the user's request: the automatic gearbox (done)
 
@@ -239,7 +241,7 @@ Built and tested on the host (79 plugin tests, 68 drivetrain tests and 32 scenar
 
 Sources: [Army ordnance transmission manual](https://armyordnance.tpub.com/OD1710A/OD1710A0057.htm), [ls1tech: shift parameters for 4L60E](https://ls1tech.com/forums/automatic-transmission/1848812-shift-parameters-4l60e.html), [ls1tech: stock 4L60E tables](https://ls1tech.com/forums/pcm-diagnostics-tuning/1951723-stock-4l60e-tables.html), [Corvette Forum: shift points on 700R4/4L60](https://www.corvetteforum.com/forums/c4-tech-performance/468615-shift-points-on-700r4-4l60.html) (read through search results only, the page refused automated access), [Ford A4LD 1993 manual](https://www.fordservicecontent.dealerconnection.com/pubs/content/~WSPB/~MUS~LEN/20/SPB71A09.HTM), [Mazda automatic transaxle manual](https://mazda.ca/en/digital-owners-manual/2019/cx-9/contents/05300302.html).
 
-#### Step 2: vehicle data (built; 138 of the 160 cars and bikes are filled in)
+#### Step 2: vehicle data (done; 138 of the 160 cars and bikes are filled in)
 
 A vehicle is now built in two steps: `resolve` (a spec from the game's stock handling plus a sparse `Tuning`, giving every number) and `Vehicle::build_params`. Engines, archetypes and vehicles are TOML entries (`flywheel-drivetrain`'s `catalog.rs`), keyed by the game's model id, built into the plugin from `crates/flywheel-sa/data/` and extended by `*.toml` files in a `flywheel` folder next to the exe. Format, layers and how to check them: `docs/vehicle-data.md`.
 
@@ -247,7 +249,8 @@ A vehicle is now built in two steps: `resolve` (a spec from the game's stock han
 - **Entries so far:** 138 of the 160 stock cars and bikes (batch 3 covered Los Santos traffic, see `vehicle-data.md`): the first six (Sabre, Regina, Infernus, Picador, Bus, HPV1000), then a second batch by archetype (sedans, coupes, compacts, turbo sport cars, four supercars, 4x4s and pickups, seven bikes), each with a fictional engine and the ratios of the kind of box it had. Archetypes carry an engine and ratios. Bikes set `mass` (bike and rider), because the game's 350 to 800 kg would make a realistic engine crawl.
 - **`cargo xtask report`:** 0 to 100 km/h and top speed for every entry against the same vehicle derived from the stock handling, flagging the ones that are far apart. The stock numbers come from the game's `handling.cfg` and `vehicles.ide`, which gives the stock handling of every model on the host.
 - **Turbos:** an engine can have a boost model (`[engine.turbo]` in the data): boost builds with throttle, engine speed and engine load (the share of torque the clutch carries, so it drops in neutral and during a shift; the load range is per engine, `boost_load`) over a spool time, falls with the throttle (faster when it is closed), and blends an unboosted and a full-boost torque curve. Three engines use it (the Subari 2.0, the Nissen RB26, the Ferrero 2.9); the boost level is in the drivetrain output and the log line. No turbo sound yet (whistle, blow-off): phase 7. Superchargers need no model beyond a curve, since their boost follows the revs.
-- **Not done:** the clutch capacity and the shift times are still the model's; a vehicle cannot choose its gearbox type (the player's setting wins); no reload while driving; the other 92 (mostly trucks, vans, buses, emergency and service vehicles, and a few cars) use the derived numbers.
+- **To look at later: the Uranus (rotary coupe) is slow at highway speed.** In a Los Santos test it pulled as predicted up to about 80 km/h but stalled near 125 km/h; after the plugin started giving back the game's *extra air resistance zone* drag too (`api::extra_air_resistance`, multiplying the vehicle's air resistance; it is logged as `air=` on the `flywheel rpm=` line) it went on to about 140 km/h, which is still slower than a modern small hatchback feels at that range. The simulation's own top speed (147 km/h, the stock ceiling) was a separate cause of this and is fixed: entries now carry a `top_speed` (see `vehicle-data.md`), 250 km/h for the Uranus. What remains is the loss above, in the game. Things to check: whether the zone drag is fully given back (watch `game_decel` and `air=` on a straight run in a zone and out of one); whether the game's wheel-spin limit (`CVehicle::ProcessWheel`: a friction circle per driven wheel, with a sticky spinning state that cuts the adhesion by the handling's traction loss) clips the thrust of a rear-drive car at speed, since an all-wheel-drive car such as the Turismo shows no such loss; the car's in-game top speed against the 250 km/h it is now set to; and whether the same loss appears on the other rear-drive cars.
+- **Not done:** the clutch capacity and the shift times are still the model's; a vehicle cannot choose its gearbox type (the player's setting wins); no reload while driving; the other 22 (quad, karts, mowers, farm, airport and construction vehicles, military, monster trucks, RC vehicles, caddy, bicycles) use the derived numbers.
 
 #### The rest of phase 6
 
@@ -267,6 +270,13 @@ Configuration therefore comes in three layers, each overriding the one before:
 - Reload while driving: watch the files with `notify` and apply changes immediately.
 
 **Done when:** every stock car drives sensibly on derived values alone, and editing a TOML file while driving changes the car within a second.
+
+#### Left for later
+
+- **Slope.** The simulation knows nothing about gravity or the grade of the road. Hills already work, because the game applies gravity to the car's body and the speed the plugin reads includes it: the car slows on a climb and the rpm follows. What is missing is only information. The automatic gearbox cannot treat a climb as load, so it does not hold a lower gear up a hill or kick down early (it reacts once the speed has fallen), and the `game_decel` residual in the log reads hills as a loss the simulation did not ask for. Do not add `mass * g * sin(slope)` to the force handed back: the game already applies it, so that would count a hill twice. If the automatic feels wrong on hills, read the car's pitch from its orientation each frame and give it to the gearbox as a load signal (and subtract it in the log residual).
+- **Real drag.** The drag is fitted so that the engine's pull equals the resistance at the vehicle's `top_speed` (or the stock one), not worked out from a drag coefficient and a frontal area. A physical `drag_area` per archetype would let the top speed come from engine power against drag.
+- **Highway speed in the game.** A rear-drive car (the Uranus) still loses speed in the game above about 120 km/h; see the note in step 2.
+- **Reload while driving** (watch the files and apply changes at once), a vehicle choosing its gearbox type, clutch capacity and shift times per vehicle, and the 22 vehicles without an entry (step 2).
 
 ### Phase 7: Engine sound
 

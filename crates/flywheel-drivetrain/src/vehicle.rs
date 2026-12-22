@@ -225,6 +225,10 @@ pub struct Tuning {
     /// the vehicle is not what it weighs. The stock first-gear pull that a derived engine is
     /// scaled to still uses the stock mass.
     pub mass: Option<f64>,
+    /// The speed full throttle should settle at, m/s, where it is not the game's stock top speed.
+    /// The drag is then chosen for this speed instead of the stock one, so a vehicle that really
+    /// goes faster than the game lets it can.
+    pub top_speed: Option<f64>,
 }
 
 impl Tuning {
@@ -236,6 +240,7 @@ impl Tuning {
             gearbox: self.gearbox.over(&over.gearbox),
             wheel_radius: over.wheel_radius.or(self.wheel_radius),
             mass: over.mass.or(self.mass),
+            top_speed: over.top_speed.or(self.top_speed),
         }
     }
 }
@@ -297,6 +302,10 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
             CAR_ROLLING_RESISTANCE,
         ),
     };
+    ensure(
+        tuning.top_speed.is_none_or(positive),
+        "the top speed must be positive",
+    )?;
     let radius = tuning.wheel_radius.unwrap_or(class_radius);
     let redline_rpm = engine_tuning.redline_rpm.unwrap_or(class_redline);
     ensure(
@@ -363,7 +372,9 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
     // like the stock one only the top gear gets that far; gearing in which the engine's pull is
     // still rising at the top speed, or a lower gear that reaches it, needs more drag than the
     // stock speed alone would give.
-    let top = tops[gears - 1] * TOP_SPEED_SHARE;
+    let top = tuning
+        .top_speed
+        .unwrap_or_else(|| tops[gears - 1] * TOP_SPEED_SHARE);
     let rolling = rolling_coefficient * mass * GRAVITY;
     let mut drag = 0.0_f64;
     for gear in 1..=ratios.forward_gears() {
@@ -568,6 +579,30 @@ mod tests {
     }
 
     #[test]
+    fn a_given_top_speed_replaces_the_stock_one_in_the_drag() {
+        let spec = spec();
+        let stock = resolve(&spec, &Tuning::default()).unwrap();
+        let faster = resolve(
+            &spec,
+            &Tuning {
+                top_speed: Some(1.5 * 43.7),
+                ..Tuning::default()
+            },
+        )
+        .unwrap();
+        // The same engine has to beat less drag to settle at a higher speed.
+        assert!(faster.drag < stock.drag, "{} {}", faster.drag, stock.drag);
+        let bad = resolve(
+            &spec,
+            &Tuning {
+                top_speed: Some(0.0),
+                ..Tuning::default()
+            },
+        );
+        assert!(bad.is_err());
+    }
+
+    #[test]
     fn a_car_builds_for_either_gearbox() {
         for gearbox in GearboxType::ALL {
             let vehicle = Vehicle::build(&spec(), 0.0, gearbox).unwrap();
@@ -717,6 +752,7 @@ mod tests {
             },
             wheel_radius: Some(0.34),
             mass: None,
+            top_speed: None,
         };
         let params = resolve(&spec(), &tuning).unwrap();
         assert_eq!(params.ratios.forward_gears(), 3);
@@ -744,6 +780,7 @@ mod tests {
             },
             wheel_radius: Some(0.3),
             mass: Some(300.0),
+            top_speed: Some(50.0),
         };
         let vehicle = Tuning {
             engine: EngineTuning {

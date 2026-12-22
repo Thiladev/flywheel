@@ -51,6 +51,28 @@ pub fn pad_pedals(player: u8) -> (f32, f32) {
     }
 }
 
+/// How many times harder the game pulls the player's vehicle back through the air where the map
+/// has an "extra air resistance" zone (`CCullZones::DoExtraAirResistanceForPlayer`, with
+/// `CVehicle::m_fAirResistanceMult`), and 1 everywhere else.
+pub fn extra_air_resistance() -> f32 {
+    /// `CVehicle::m_fAirResistanceMult`.
+    const AIR_RESISTANCE_MULT: usize = 0x8D34A8;
+    /// `CCullZones::DoExtraAirResistanceForPlayer`.
+    const DO_EXTRA_AIR_RESISTANCE: usize = 0x72DDD0;
+    // SAFETY: a cdecl function without arguments that tests a flag, and a float global.
+    let (in_zone, mult) = unsafe {
+        (
+            function::<unsafe extern "C" fn() -> bool>(DO_EXTRA_AIR_RESISTANCE)(),
+            ptr::read(AIR_RESISTANCE_MULT as *const f32),
+        )
+    };
+    if in_zone && mult.is_finite() && mult >= 1.0 {
+        mult
+    } else {
+        1.0
+    }
+}
+
 /// `CTimer::ms_fTimeStep`: frame time in 1/50 s units.
 pub fn time_step() -> f32 {
     // SAFETY: a float global in the exe's data.

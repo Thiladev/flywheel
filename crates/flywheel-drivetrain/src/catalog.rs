@@ -26,6 +26,7 @@
 //! engine = "rocketeer-455"
 //! wheel_radius = 0.34              # m
 //! mass = 265                       # kg the simulation moves; a bike with its rider, say
+//! top_speed = 230                  # km/h full throttle settles at (default: the game's stock top speed)
 //! [archetype.gearbox]
 //! final_drive = 3.42
 //!
@@ -155,6 +156,7 @@ struct ArchetypeEntry {
     engine: Option<String>,
     wheel_radius: Option<f64>,
     mass: Option<f64>,
+    top_speed: Option<f64>,
     #[serde(default)]
     gearbox: GearboxEntry,
 }
@@ -169,6 +171,7 @@ struct VehicleFileEntry {
     engine: Option<String>,
     wheel_radius: Option<f64>,
     mass: Option<f64>,
+    top_speed: Option<f64>,
     #[serde(default)]
     gearbox: GearboxEntry,
 }
@@ -229,6 +232,7 @@ impl Catalog {
                             gearbox: a.gearbox.tuning(),
                             wheel_radius: a.wheel_radius,
                             mass: a.mass,
+                            top_speed: a.top_speed.map(|kmh| kmh / 3.6),
                         };
                         c.archetypes.insert(a.id, (a.engine, tuning));
                     }),
@@ -244,6 +248,7 @@ impl Catalog {
                                 gearbox: v.gearbox.tuning(),
                                 wheel_radius: v.wheel_radius,
                                 mass: v.mass,
+                                top_speed: v.top_speed.map(|kmh| kmh / 3.6),
                             },
                         };
                         c.vehicles.insert(v.model, entry);
@@ -392,6 +397,7 @@ mod tests {
         engine = "buzzbox"
         wheel_radius = 0.34
         mass = 265
+        top_speed = 200
         [archetype.gearbox]
         final_drive = 3.42
 
@@ -422,6 +428,8 @@ mod tests {
         // The engine comes from the vehicle and wins over the archetype's.
         assert_eq!(tuning.engine.name.as_deref(), Some("Rocketeer 455 V8"));
         assert_eq!(tuning.engine.cylinders, Some(8));
+        // Kilometres per hour in the file, metres per second in the tuning.
+        assert!((tuning.top_speed.unwrap() - 200.0 / 3.6).abs() < 1e-9);
         assert_eq!(tuning.engine.layout, Some(EngineLayout::V));
         assert_eq!(
             tuning.engine.torque_curve,
