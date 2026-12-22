@@ -360,7 +360,7 @@ impl Session {
         vec![format!(
             "flywheel rpm={:.0} gear={:?} clutch={:.2} throttle={:.2} speed_kmh={:.1} \
              wheel_torque={:.0} returned={:.5} locked={} running={} gas={:.2} assist={:.2} \
-             game_decel={:.1}",
+             game_decel={:.1} boost={:.2}",
             output.engine_rpm(),
             output.target_gear,
             self.pedals.clutch(),
@@ -373,6 +373,7 @@ impl Session {
             self.gas,
             self.pedals.assist(),
             self.residual,
+            output.boost,
         )]
     }
 

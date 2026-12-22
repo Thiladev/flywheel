@@ -13,6 +13,13 @@
 //! idle_rpm = 750
 //! inertia = 0.28                   # kg·m²
 //! torque_curve = [[1000, 420], [3200, 640], [5200, 470]]     # rpm, N·m
+//! [engine.turbo]                   # optional: the curve above is then the torque at full boost
+//! unboosted_curve = [[1000, 300], [3200, 380], [5200, 330]]  # rpm, N·m with no boost
+//! boost_rpm = [2200, 3600]         # boost starts to build here and is full here
+//! spool_time = 0.8                 # s, time constant of boost building (at full-boost rpm)
+//! release_time = 0.5               # s, falling with the throttle still open
+//! vent_time = 0.12                 # s, falling with the throttle closed (default: release / 4)
+//! boost_load = [0.1, 0.5]          # engine load where boost starts and is full (default as shown)
 //!
 //! [[archetype]]                    # what a kind of vehicle starts from
 //! id = "muscle"
@@ -45,7 +52,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::vehicle::{EngineLayout, EngineTuning, GearboxTuning, Tuning};
+use crate::power::DEFAULT_BOOST_LOAD;
+use crate::vehicle::{EngineLayout, EngineTuning, GearboxTuning, Tuning, TurboDef};
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -65,6 +73,32 @@ impl From<LayoutEntry> for EngineLayout {
     }
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TurboEntry {
+    unboosted_curve: Vec<(f64, f64)>,
+    boost_rpm: (f64, f64),
+    spool_time: f64,
+    release_time: f64,
+    /// Defaults to a quarter of the release time.
+    vent_time: Option<f64>,
+    /// The engine loads where boost starts and where it is full; defaults to [0.1, 0.5].
+    boost_load: Option<(f64, f64)>,
+}
+
+impl TurboEntry {
+    fn def(&self) -> TurboDef {
+        TurboDef {
+            unboosted_curve: self.unboosted_curve.clone(),
+            boost_rpm: self.boost_rpm,
+            spool_time: self.spool_time,
+            release_time: self.release_time,
+            vent_time: self.vent_time.unwrap_or(0.25 * self.release_time),
+            boost_load: self.boost_load.unwrap_or(DEFAULT_BOOST_LOAD),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EngineEntry {
@@ -76,6 +110,7 @@ struct EngineEntry {
     idle_rpm: Option<f64>,
     inertia: Option<f64>,
     torque_curve: Option<Vec<(f64, f64)>>,
+    turbo: Option<TurboEntry>,
 }
 
 impl EngineEntry {
@@ -88,6 +123,7 @@ impl EngineEntry {
             idle_rpm: self.idle_rpm,
             inertia: self.inertia,
             torque_curve: self.torque_curve.clone(),
+            turbo: self.turbo.as_ref().map(TurboEntry::def),
         }
     }
 }
@@ -540,5 +576,70 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(catalog.vehicle(1).unwrap().name, "second");
+    }
+
+    #[test]
+    fn an_engine_can_have_a_turbo() {
+        let (catalog, warnings) = load(
+            r#"
+            [[engine]]
+            id = "t"
+            torque_curve = [[1000, 300], [5000, 400]]
+            [engine.turbo]
+            unboosted_curve = [[1000, 200], [5000, 250]]
+            boost_rpm = [2000, 3500]
+            spool_time = 0.8
+            release_time = 0.4
+            [[vehicle]]
+            model = 9
+            engine = "t"
+        "#,
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let turbo = catalog.tuning_for(9).unwrap().engine.turbo.unwrap();
+        assert_eq!(turbo.boost_rpm, (2000.0, 3500.0));
+        assert_eq!(
+            turbo.unboosted_curve,
+            vec![(1000.0, 200.0), (5000.0, 250.0)]
+        );
+        assert!((turbo.vent_time - 0.1).abs() < 1e-12);
+        assert_eq!(turbo.boost_load, DEFAULT_BOOST_LOAD);
+    }
+
+    #[test]
+    fn a_turbo_can_say_at_what_load_it_builds_boost() {
+        let (catalog, warnings) = load(
+            r#"
+            [[engine]]
+            id = "t"
+            torque_curve = [[1000, 300], [5000, 400]]
+            [engine.turbo]
+            unboosted_curve = [[1000, 200], [5000, 250]]
+            boost_rpm = [2000, 3500]
+            spool_time = 0.8
+            release_time = 0.4
+            boost_load = [0.3, 0.9]
+            [[vehicle]]
+            model = 9
+            engine = "t"
+        "#,
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let turbo = catalog.tuning_for(9).unwrap().engine.turbo.unwrap();
+        assert_eq!(turbo.boost_load, (0.3, 0.9));
+    }
+
+    #[test]
+    fn a_turbo_with_a_missing_number_skips_the_engine() {
+        let (catalog, warnings) = load(
+            r#"
+            [[engine]]
+            id = "t"
+            [engine.turbo]
+            boost_rpm = [2000, 3500]
+        "#,
+        );
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(catalog.engines.is_empty());
     }
 }

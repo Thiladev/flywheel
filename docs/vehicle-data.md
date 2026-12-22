@@ -21,6 +21,28 @@ use the bike and its rider.
 An engine that gives a torque curve is used **as it is**: the vehicle pulls away as hard as that
 engine does, not as hard as the stock game. The top speed stays a ceiling at the stock one.
 
+## Turbos
+
+An engine can have an `[engine.turbo]` table. Its `torque_curve` is then the torque at **full
+boost**, and the table gives the curve with none (`unboosted_curve`), the engine speeds where boost
+starts to build and where it is full (`boost_rpm`), and three time constants: `spool_time` for
+boost building (at the full-boost speed; up to three times slower below it, because there is less
+exhaust flow), `release_time` for it falling with the throttle open, and `vent_time` for it falling
+with the throttle closed (the blow-off valve).
+
+Boost is a level from 0 to 1 that blends the two curves. Its target is the throttle times a smooth
+rise with engine speed times a smooth rise with engine load, so a part throttle gives less boost,
+the engine has to be turning for the boost to come, and it has to be pushing something. Load is the
+share of the engine's torque that the clutch passes to the wheels: a free-revving engine in
+neutral, or one cut off by the clutch during a shift, has none, so the boost falls even with the
+pedal down. The two loads where boost starts and is full are `boost_load` (default `[0.1, 0.5]`):
+a small turbo reaches full boost at a low load, a big one needs the engine pushed harder. It then follows the target with those delays: floored at 2500 rpm in a high gear
+there is little to start with, and the torque arrives as the revs climb. The level is in the
+drivetrain's output (`boost`) and in the log line, for the engine sound to use later.
+
+Three engines have one so far: the Subari 2.0 (a moderate lag), the Nissen RB26 (twin turbos,
+quick) and the Ferrero 2.9 (big turbos, a long lag and then all at once).
+
 ## Files
 
 Built-in data is in `crates/flywheel-sa/data/` (`engines.toml`, `archetypes.toml`,

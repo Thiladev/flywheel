@@ -58,6 +58,8 @@ pub struct Output {
     pub engine_running: bool,
     /// The rev limiter is cutting fuel.
     pub limiter_active: bool,
+    /// The turbo's boost, 0 (none, or no turbo) to 1 (full).
+    pub boost: f64,
     /// The gear the box is in. Neutral during a shift.
     pub gear: Gear,
     /// The gear being shifted into, or the current gear.
@@ -108,6 +110,8 @@ pub struct Drivetrain {
     road_load: f64,
     last_dt: f64,
     last_external: f64,
+    /// The share of the engine's torque that the last sub-step passed on to the driveline.
+    load: f64,
 }
 
 impl Drivetrain {
@@ -147,6 +151,7 @@ impl Drivetrain {
             road_load: 0.0,
             last_dt: 0.0,
             last_external: 0.0,
+            load: 0.0,
         })
     }
 
@@ -244,6 +249,7 @@ impl Drivetrain {
             engine_speed: self.power.speed(),
             engine_running: self.power.running(),
             limiter_active: self.power.limiter_active(),
+            boost: self.power.boost(),
             gear: self.gearbox.gear(),
             target_gear: self.gearbox.target(),
             range_limit: self.gearbox.range_limit(),
@@ -289,6 +295,7 @@ impl Drivetrain {
             &PowerInput {
                 throttle: input.throttle,
                 starter: input.starter,
+                load: self.load,
             },
             h,
         );
@@ -305,6 +312,7 @@ impl Drivetrain {
             // Neutral, or in the middle of a shift: the engine is free and the gearbox carries nothing.
             self.locked = false;
             wheel_torque = 0.0;
+            self.load = 0.0;
             new_engine_speed = engine_speed + h * engine_torque / inertia;
             new_wheel_speed = wheel_speed + h * external / vehicle;
         } else {
@@ -329,6 +337,7 @@ impl Drivetrain {
             }
 
             if self.locked {
+                self.load = load_share(engine_torque, solution.clutch_torque);
                 let mut speed = engine_speed + h * solution.engine_accel;
                 if !can_reverse {
                     speed = speed.max(0.0);
@@ -356,6 +365,7 @@ impl Drivetrain {
                     // A direct coupling is always locked while a gear is engaged.
                     Coupling::Direct => 0.0,
                 };
+                self.load = load_share(engine_torque, clutch_torque);
                 let efficiency = if clutch_torque >= 0.0 {
                     efficiency
                 } else {
@@ -375,6 +385,16 @@ impl Drivetrain {
         self.wheel_speed = new_wheel_speed;
         self.power.settle(h);
         (wheel_torque, outcome)
+    }
+}
+
+/// The share of the engine's torque that goes into the driveline: nothing for a free engine,
+/// all of it when the engine and the vehicle turn as one and the engine is driving.
+fn load_share(engine_torque: f64, carried: f64) -> f64 {
+    if engine_torque > 1.0 {
+        (carried / engine_torque).clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 

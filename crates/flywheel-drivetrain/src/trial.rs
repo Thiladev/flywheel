@@ -26,8 +26,8 @@ pub struct Trial {
     pub top_speed: f64,
     /// Seconds to 90 % of that, for how quickly it settles.
     pub time_to_90_percent_of_top: f64,
-    /// Once a second: the time, the speed (m/s), the gear and the engine speed (rpm).
-    pub trace: Vec<(f64, f64, Gear, f64)>,
+    /// Once a second: the time, the speed (m/s), the gear, the engine speed (rpm) and the boost.
+    pub trace: Vec<(f64, f64, Gear, f64, f64)>,
 }
 
 /// Runs `params` from a standstill at full throttle for `seconds`, with the gearbox model
@@ -72,7 +72,7 @@ pub fn full_throttle_run(
         if (step + 1) % 120 == 0 {
             trial
                 .trace
-                .push((time, speed, output.gear, output.engine_rpm()));
+                .push((time, speed, output.gear, output.engine_rpm(), output.boost));
         }
     }
     let target = 0.9 * trial.top_speed;
@@ -87,7 +87,9 @@ pub fn full_throttle_run(
 mod tests {
     use super::*;
     use crate::differential::DriveLayout;
-    use crate::vehicle::{EngineTuning, GearboxTuning, Tuning, VehicleClass, VehicleSpec, resolve};
+    use crate::vehicle::{
+        EngineTuning, GearboxTuning, Tuning, TurboDef, VehicleClass, VehicleSpec, resolve,
+    };
 
     fn spec() -> VehicleSpec {
         VehicleSpec {
@@ -165,5 +167,46 @@ mod tests {
         let trial = full_throttle_run(&params, GearboxType::HYDRAULIC_AUTOMATIC, 120.0).unwrap();
         assert!(trial.top_speed < 43.7, "{}", trial.top_speed);
         assert!(trial.top_speed > 0.8 * 43.7, "{}", trial.top_speed);
+    }
+
+    #[test]
+    fn a_turbo_engine_gets_its_boost_during_a_standing_start_and_not_at_once() {
+        let tuning = Tuning {
+            engine: EngineTuning {
+                torque_curve: Some(vec![
+                    (1000.0, 200.0),
+                    (3000.0, 330.0),
+                    (4000.0, 350.0),
+                    (6500.0, 280.0),
+                ]),
+                turbo: Some(TurboDef {
+                    unboosted_curve: vec![(1000.0, 110.0), (3000.0, 160.0), (6500.0, 150.0)],
+                    boost_rpm: (2200.0, 3600.0),
+                    spool_time: 0.9,
+                    release_time: 0.5,
+                    vent_time: 0.12,
+                    boost_load: crate::power::DEFAULT_BOOST_LOAD,
+                }),
+                ..EngineTuning::default()
+            },
+            ..Tuning::default()
+        };
+        let params = resolve(&spec(), &tuning).unwrap();
+        let trial = full_throttle_run(&params, GearboxType::HYDRAULIC_AUTOMATIC, 20.0).unwrap();
+        let boost_at = |second: usize| trial.trace[second - 1].4;
+        assert!(boost_at(1) < 0.6, "{}", boost_at(1));
+        assert!(boost_at(6) > 0.9, "{}", boost_at(6));
+        // The same engine without the turbo is slower.
+        let plain = Tuning {
+            engine: EngineTuning {
+                torque_curve: Some(vec![(1000.0, 110.0), (3000.0, 160.0), (6500.0, 150.0)]),
+                ..EngineTuning::default()
+            },
+            ..Tuning::default()
+        };
+        let plain = resolve(&spec(), &plain).unwrap();
+        let plain = full_throttle_run(&plain, GearboxType::HYDRAULIC_AUTOMATIC, 20.0).unwrap();
+        let (a, b) = (trial.zero_to_100, plain.zero_to_100);
+        assert!(a.unwrap() < b.unwrap_or(f64::INFINITY), "{a:?} vs {b:?}");
     }
 }

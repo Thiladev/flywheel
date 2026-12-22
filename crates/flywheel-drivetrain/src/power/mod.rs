@@ -3,7 +3,7 @@
 mod combustion;
 mod electric;
 
-pub use combustion::{Engine, EngineSpec};
+pub use combustion::{DEFAULT_BOOST_LOAD, Engine, EngineSpec, Turbo};
 pub use electric::{ElectricMotor, MotorSpec};
 
 /// What the driver asks of a power source for one sub-step.
@@ -13,6 +13,9 @@ pub struct PowerInput {
     pub throttle: f64,
     /// The starter button is held. Ignored by sources that have no starter.
     pub starter: bool,
+    /// How much of what the source makes is going into the driveline, 0 (a free engine: neutral,
+    /// the clutch pedal down) to 1 (all of it). A turbo only builds boost under load.
+    pub load: f64,
 }
 
 /// A combustion engine or an electric motor, as the drivetrain sees it: a spinning inertia that
@@ -40,6 +43,11 @@ pub trait PowerSource: Send {
     /// True while a rev limiter is cutting the throttle.
     fn limiter_active(&self) -> bool {
         false
+    }
+
+    /// The turbo's boost, 0 (none, or no turbo) to 1 (full).
+    fn boost(&self) -> f64 {
+        0.0
     }
 
     /// Starts instantly, at idle. For tests and for spawning into a running car.

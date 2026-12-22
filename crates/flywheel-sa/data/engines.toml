@@ -1,5 +1,6 @@
 # Engines, shared by any number of vehicles. Names are fictional. Torque is full-throttle, net,
-# in N·m against rpm; the numbers are indicative of an engine of that size and period.
+# in N·m against rpm (at full boost, for an engine with a turbo). The numbers are indicative of an
+# engine of that size and period.
 
 [[engine]]
 id = "bowtie-jet-396"
@@ -102,6 +103,14 @@ redline_rpm = 6800
 idle_rpm = 800
 inertia = 0.14
 torque_curve = [[1000, 150], [2000, 200], [3000, 320], [4000, 350], [5000, 340], [6000, 300], [6800, 250]]
+[engine.turbo]
+# one twin-scroll turbo: moderate lag
+unboosted_curve = [[1000, 110], [2000, 140], [3000, 165], [4000, 180], [5000, 175], [6000, 155], [6800, 130]]
+boost_rpm = [2000, 3600]
+spool_time = 0.7
+release_time = 0.45
+vent_time = 0.12
+boost_load = [0.05, 0.35]   # small single turbo: full boost at a light load
 
 [[engine]]
 id = "nissen-rb26"
@@ -112,6 +121,14 @@ redline_rpm = 7200
 idle_rpm = 850
 inertia = 0.17
 torque_curve = [[1000, 180], [2000, 260], [3000, 330], [4000, 370], [5000, 390], [6000, 360], [7000, 310], [7200, 290]]
+[engine.turbo]
+# twin small turbos: quick to spool
+unboosted_curve = [[1000, 150], [2000, 190], [3000, 220], [4000, 240], [5000, 245], [6000, 235], [7000, 210], [7200, 200]]
+boost_rpm = [2500, 4000]
+spool_time = 0.6
+release_time = 0.4
+vent_time = 0.12
+boost_load = [0.1, 0.5]     # twin turbos, mid-sized
 
 [[engine]]
 id = "vyper-80"
@@ -132,6 +149,14 @@ redline_rpm = 7500
 idle_rpm = 1000
 inertia = 0.15
 torque_curve = [[1000, 200], [2000, 250], [3000, 420], [4000, 580], [5000, 560], [6000, 520], [7000, 470], [7500, 420]]
+[engine.turbo]
+# big turbos: famously laggy, then they arrive all at once
+unboosted_curve = [[1000, 170], [2000, 210], [3000, 245], [4000, 280], [5000, 300], [6000, 295], [7000, 270], [7500, 245]]
+boost_rpm = [3000, 4300]
+spool_time = 1.0
+release_time = 0.6
+vent_time = 0.2
+boost_load = [0.2, 0.7]     # big turbos: the engine has to be pushed hard
 
 [[engine]]
 id = "ferrero-34"

@@ -67,10 +67,13 @@ pub use models::{
     LeverControl, Wants,
 };
 pub use pedals::{ClutchInput, Pedals};
-pub use power::{ElectricMotor, Engine, EngineSpec, MotorSpec, PowerInput, PowerSource};
+pub use power::{
+    DEFAULT_BOOST_LOAD, ElectricMotor, Engine, EngineSpec, MotorSpec, PowerInput, PowerSource,
+    Turbo,
+};
 pub use trial::{Trial, full_throttle_run};
 pub use units::{RAD_S_PER_RPM, rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
 pub use vehicle::{
-    EngineDef, EngineLayout, EngineTuning, GearboxTuning, Tuning, Vehicle, VehicleClass,
+    EngineDef, EngineLayout, EngineTuning, GearboxTuning, Tuning, TurboDef, Vehicle, VehicleClass,
     VehicleParams, VehicleSpec, resolve,
 };

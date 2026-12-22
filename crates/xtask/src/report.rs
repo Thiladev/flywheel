@@ -82,9 +82,9 @@ pub fn run(args: &[String]) -> Result<()> {
         if env::var("TRACE").is_ok() {
             for (name, trial) in [("derived", &d), ("authored", &t)] {
                 println!("  {name}:");
-                for (time, speed, gear, rpm) in trial.trace.iter().step_by(3) {
+                for (time, speed, gear, rpm, boost) in trial.trace.iter().step_by(3) {
                     println!(
-                        "    {time:5.0} s {:6.1} km/h  {gear:?}  {rpm:5.0} rpm",
+                        "    {time:5.0} s {:6.1} km/h  {gear:?}  {rpm:5.0} rpm  boost {boost:.2}",
                         speed * 3.6
                     );
                 }

@@ -854,3 +854,85 @@ fn an_automatic_does_not_hunt_where_the_next_gear_cannot_pull_the_road() {
     // And it kept moving up the hill.
     assert!(car.kmh() > 20.0, "{:.0} km/h", car.kmh());
 }
+
+// ---- turbo ----
+
+/// The manual car with a turbocharged engine, in `gear` and rolling at the speed where the engine
+/// turns at `rpm`, clutch out.
+fn turbo_car_at(gear: Gear, rpm: f64) -> (Drivetrain, Car) {
+    let spec = EngineSpec {
+        turbo: Some(Turbo {
+            unboosted: Curve::new([
+                (800.0, 90.0),
+                (3000.0, 140.0),
+                (5000.0, 150.0),
+                (7000.0, 120.0),
+            ])
+            .unwrap(),
+            boost_rpm: (2000.0, 3500.0),
+            spool_time: 0.7,
+            release_time: 0.5,
+            vent_time: 0.12,
+            boost_load: flywheel_drivetrain::DEFAULT_BOOST_LOAD,
+        }),
+        ..engine_spec()
+    };
+    let mut drivetrain = Drivetrain::new(
+        Engine::new(spec).unwrap(),
+        Coupling::Clutch(Clutch::new(350.0).unwrap()),
+        ManualGearbox::h_pattern(manual_ratios(), 0.2)
+            .unwrap()
+            .in_gear(gear)
+            .unwrap(),
+        DriveLayout::Rear,
+        vehicle_inertia(),
+    )
+    .unwrap();
+    drivetrain.ignite();
+    let engine_speed = rpm_to_rad_s(rpm);
+    drivetrain.set_engine_speed(engine_speed);
+    let mut car = Car::new();
+    let ratio = manual_ratios().total(gear);
+    if ratio != 0.0 {
+        car.speed = engine_speed / ratio * WHEEL_RADIUS;
+    }
+    (drivetrain, car)
+}
+
+fn full_throttle() -> Input {
+    Input {
+        throttle: 1.0,
+        ..Input::default()
+    }
+}
+
+#[test]
+fn a_free_engine_revved_in_neutral_makes_no_boost() {
+    let (mut drivetrain, mut car) = turbo_car_at(Gear::Neutral, 2000.0);
+    let output = run(&mut drivetrain, &mut car, 4.0, full_throttle());
+    assert!(output.limiter_active || output.engine_rpm() > 6000.0);
+    assert!(output.boost < 0.05, "{}", output.boost);
+}
+
+#[test]
+fn an_engine_pulling_the_car_makes_boost_and_not_at_once() {
+    let (mut drivetrain, mut car) = turbo_car_at(Gear::Forward(3), 3200.0);
+    let first = run(&mut drivetrain, &mut car, 0.15, full_throttle());
+    assert!(first.boost < 0.5, "{}", first.boost);
+    let later = run(&mut drivetrain, &mut car, 3.0, full_throttle());
+    assert!(later.boost > 0.9, "{}", later.boost);
+}
+
+#[test]
+fn pressing_the_clutch_for_a_shift_with_the_pedal_down_loses_the_boost() {
+    let (mut drivetrain, mut car) = turbo_car_at(Gear::Forward(3), 4500.0);
+    let loaded = run(&mut drivetrain, &mut car, 3.0, full_throttle());
+    assert!(loaded.boost > 0.9);
+    let clutch_down = Input {
+        throttle: 1.0,
+        clutch: 1.0,
+        ..Input::default()
+    };
+    let after = run(&mut drivetrain, &mut car, 0.6, clutch_down);
+    assert!(after.boost < 0.5, "{}", after.boost);
+}

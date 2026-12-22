@@ -243,6 +243,7 @@ A vehicle is now built in two steps: `resolve` (a spec from the game's stock han
 - **Absolute engines:** a torque curve in N·m is used as it is, so a vehicle drives like its engine, not like the stock game. The stock top speed stays a ceiling: the drag is now chosen so that no gear's pull beats it between that speed and the redline (the first version only looked at the top gear, and long gearing ran away to 171 km/h on a car meant to stop at 140).
 - **Entries so far:** 68 of the 160 stock cars and bikes: the first six (Sabre, Regina, Infernus, Picador, Bus, HPV1000), then a second batch by archetype (sedans, coupes, compacts, turbo sport cars, four supercars, 4x4s and pickups, seven bikes), each with a fictional engine and the ratios of the kind of box it had. Archetypes carry an engine and ratios. Bikes set `mass` (bike and rider), because the game's 350 to 800 kg would make a realistic engine crawl.
 - **`cargo xtask report`:** 0 to 100 km/h and top speed for every entry against the same vehicle derived from the stock handling, flagging the ones that are far apart. The stock numbers come from the game's `handling.cfg` and `vehicles.ide`, which gives the stock handling of every model on the host.
+- **Turbos:** an engine can have a boost model (`[engine.turbo]` in the data): boost builds with throttle, engine speed and engine load (the share of torque the clutch carries, so it drops in neutral and during a shift; the load range is per engine, `boost_load`) over a spool time, falls with the throttle (faster when it is closed), and blends an unboosted and a full-boost torque curve. Three engines use it (the Subari 2.0, the Nissen RB26, the Ferrero 2.9); the boost level is in the drivetrain output and the log line. No turbo sound yet (whistle, blow-off): phase 7. Superchargers need no model beyond a curve, since their boost follows the revs.
 - **Not done:** the clutch capacity and the shift times are still the model's; a vehicle cannot choose its gearbox type (the player's setting wins); no reload while driving; the other 92 (mostly trucks, vans, buses, emergency and service vehicles, and a few cars) use the derived numbers.
 
 #### The rest of phase 6
@@ -280,9 +281,24 @@ To listen without the game: `cargo run -p flywheel-audio --example preview --rel
 
 **Feedback after the in-game test:** the synthesized engine sounds like an engine, but it should sound like the stock car of that model, and does not. It stays as the interim sound. What phase 7 still has to do is keep each vehicle's own character: drive the game's own engine recordings (the per-model idle and rev loops and the player acceleration loops) from the simulated revs, for example by crossfading and pitching the loops by rpm and load, with the synthesizer as the fallback for vehicles where that fails.
 
-Not done: exhaust crackle and pops, turbo and supercharger, gear whine, starter and stall sounds, stereo and distance, per-vehicle character (phase 6), and the game's sound volume sliders (the level is fixed).
+**Turbo sound.** The whistle is the turbo shaft speed, and the blow-off is the vent when the throttle closes with boost up. The turbo model in the data (phase 6) has only a boost level from 0 to 1, which is enough for a loudness but not for a pitch, so this phase builds the physical turbo model below first and takes the shaft speed and pressure ratio from it.
+
+Not done: exhaust crackle and pops, the turbo whistle and blow-off (see the physical turbo model below), supercharger, gear whine, starter and stall sounds, stereo and distance, per-vehicle character (phase 6), and the game's sound volume sliders (the level is fixed).
 
 **Done when:** you can hear the revs rise and fall with each shift, and hear a stall.
+
+#### Physical turbo model (planned, not started)
+
+Today's turbo is a fitted model: a boost level from 0 to 1 follows a target (throttle, engine speed, engine load) with three time constants, and the level blends an unboosted and a full-boost torque curve. The numbers in the data (`spool_time`, `boost_rpm`, `boost_load`, and so on) are chosen for the feel, not worked out from the hardware. The idea is to compute them instead, so that a bigger turbo spools later and slower because it is bigger, and so that the shaft speed exists for the engine sound.
+
+- **Scope: only the turbo.** The authored torque curves stay (a curve in N·m is used as written; that was confirmed). Torque is the authored unboosted curve scaled by the manifold pressure ratio the turbo makes (less an intercooler loss). Working the whole engine out from displacement and volumetric efficiency is a separate and much larger project and is not planned.
+- **State:** the turbo shaft speed. `J·dω/dt = P_turbine − P_compressor`, where `J` comes from the wheel sizes and mass.
+- **Turbine side:** the exhaust energy comes from the engine's air mass flow (displacement × rpm × volumetric efficiency × manifold density), which is higher at high load, and a turbine flow size (an A/R-like number). A wastegate opens at a boost target and caps the pressure ratio.
+- **Compressor side:** a parametric compressor (a pressure ratio the shaft speed can make at a given flow, with an efficiency penalty away from the best flow), not a measured map.
+- **Data per turbo, about five numbers:** wheel diameter (gives `J` and flow capacity), turbine flow size, wastegate boost, and the engine's displacement and volumetric efficiency for the air flow. `spool_time`, `release_time`, `vent_time`, `boost_rpm` and `boost_load` go away or become results. The three existing turbo engines are the first to convert, and their present behaviour (the Turismo's boost trace, the Sultan's 0 to 100) is the target to match before changing the feel.
+- **What comes out for free:** the lag from inertia and flow, the rpm and load dependence that today are separate ramps, the wastegate cap, the fall of boost on lifting, and the shaft speed and pressure ratio for the whistle and blow-off.
+- **Risk:** a real compressor map is not available for fictional engines, so the map is invented, the same guessing as the time constants but harder to see. Keep the parameter count small, keep the old traces as the check, and treat the model as worth having mainly for the sound and for a sensible default for turbo engines added later.
+- **Done when:** the three turbo engines behave like today's fitted numbers from the new parameters, a larger turbo in the data spools visibly later than a smaller one, and the drivetrain output has the shaft speed.
 
 ### Phase 8: HUD
 

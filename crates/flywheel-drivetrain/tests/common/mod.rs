@@ -10,6 +10,7 @@ pub const MASS: f64 = 1300.0;
 /// A 2.0 litre naturally aspirated petrol engine, around 155 hp.
 pub fn engine_spec() -> EngineSpec {
     EngineSpec {
+        turbo: None,
         torque_curve: Curve::new([
             (800.0, 100.0),
             (1000.0, 120.0),

@@ -16,7 +16,7 @@ use crate::drivetrain::Drivetrain;
 use crate::error::{ConfigError, ensure, positive};
 use crate::gearbox::{Gear, GearRatios, ManualKind};
 use crate::models::{Fitting, GearboxType, JOIN_MAX_SHARE};
-use crate::power::{Engine, EngineSpec};
+use crate::power::{Engine, EngineSpec, Turbo};
 use crate::units::{rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
 
 const GRAVITY: f64 = 9.81;
@@ -109,6 +109,21 @@ pub enum EngineLayout {
     Flat,
 }
 
+/// A turbocharger as the data has it: see [`Turbo`] for what the numbers mean. The engine's
+/// `torque_curve` is then what it makes at full boost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurboDef {
+    /// Full-throttle torque with no boost, N·m, against rpm.
+    pub unboosted_curve: Vec<(f64, f64)>,
+    /// The engine speeds where boost starts to build and where it is full, rpm.
+    pub boost_rpm: (f64, f64),
+    pub spool_time: f64,
+    pub release_time: f64,
+    pub vent_time: f64,
+    /// The engine loads where boost starts and where it is full: see `Turbo::boost_load`.
+    pub boost_load: (f64, f64),
+}
+
 /// An engine as the vehicle gets it: every number concrete.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineDef {
@@ -120,8 +135,9 @@ pub struct EngineDef {
     pub idle_rpm: f64,
     /// Kilograms times square metres.
     pub inertia: f64,
-    /// Full-throttle torque, N·m, against engine speed, rpm.
+    /// Full-throttle torque, N·m, against engine speed, rpm. With a turbo, at full boost.
     pub torque_curve: Vec<(f64, f64)>,
+    pub turbo: Option<TurboDef>,
 }
 
 impl EngineDef {
@@ -147,6 +163,7 @@ pub struct EngineTuning {
     pub idle_rpm: Option<f64>,
     pub inertia: Option<f64>,
     pub torque_curve: Option<Vec<(f64, f64)>>,
+    pub turbo: Option<TurboDef>,
 }
 
 impl EngineTuning {
@@ -165,6 +182,7 @@ impl EngineTuning {
         pick(&mut self.idle_rpm, &over.idle_rpm);
         pick(&mut self.inertia, &over.inertia);
         pick(&mut self.torque_curve, &over.torque_curve);
+        pick(&mut self.turbo, &over.turbo);
         self
     }
 }
@@ -333,6 +351,7 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
             .inertia
             .unwrap_or_else(|| (INERTIA_PER_TORQUE * peak).max(MIN_ENGINE_INERTIA)),
         torque_curve,
+        turbo: engine_tuning.turbo.clone(),
     };
 
     // Drag chosen so that full throttle settles just under the stock top speed: in no gear does
@@ -431,7 +450,19 @@ impl Vehicle {
         let radius = params.wheel_radius;
         let peak = engine_def.peak_torque();
         let curve = Curve::new(engine_def.torque_curve.clone())?;
+        let turbo = match &engine_def.turbo {
+            Some(t) => Some(Turbo {
+                unboosted: Curve::new(t.unboosted_curve.clone())?,
+                boost_rpm: t.boost_rpm,
+                spool_time: t.spool_time,
+                release_time: t.release_time,
+                vent_time: t.vent_time,
+                boost_load: t.boost_load,
+            }),
+            None => None,
+        };
         let engine = Engine::new(EngineSpec {
+            turbo,
             torque_curve: curve.clone(),
             inertia: engine_def.inertia,
             friction_base: FRICTION_BASE_SHARE * peak,
@@ -629,6 +660,7 @@ mod tests {
                 (4400.0, 590.0),
                 (5200.0, 470.0),
             ]),
+            turbo: None,
         }
     }
 
@@ -783,5 +815,34 @@ mod tests {
             ..Tuning::default()
         };
         assert!(resolve(&spec(), &bad).is_err());
+    }
+
+    #[test]
+    fn an_engine_with_a_turbo_builds_with_it_and_without_one_it_does_not() {
+        let turbo = TurboDef {
+            unboosted_curve: vec![(1000.0, 200.0), (3000.0, 260.0), (5200.0, 280.0)],
+            boost_rpm: (2200.0, 3600.0),
+            spool_time: 0.8,
+            release_time: 0.5,
+            vent_time: 0.15,
+            boost_load: crate::power::DEFAULT_BOOST_LOAD,
+        };
+        let with = EngineTuning {
+            turbo: Some(turbo),
+            ..big_v8()
+        };
+        let params = resolve(&spec(), &tuned(with)).unwrap();
+        assert!(params.engine.turbo.is_some());
+        let mut vehicle = Vehicle::build_params(&params, 0.0, GearboxType::MANUAL).unwrap();
+        assert_eq!(
+            vehicle.drivetrain.step(0.01, &Default::default()).boost,
+            0.0
+        );
+        let plain = resolve(&spec(), &tuned(big_v8())).unwrap();
+        assert!(plain.engine.turbo.is_none());
+        // A turbo whose numbers cannot work is refused when it is built.
+        let mut bad = params.clone();
+        bad.engine.turbo.as_mut().unwrap().boost_rpm = (3600.0, 2200.0);
+        assert!(Vehicle::build_params(&bad, 0.0, GearboxType::MANUAL).is_err());
     }
 }
