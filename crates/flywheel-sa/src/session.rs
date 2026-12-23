@@ -4,6 +4,7 @@
 //!
 //! Pure logic, no game memory: tested on any host.
 
+use flywheel_audio::GasPreset;
 use flywheel_drivetrain::{
     ClutchInput, DriverInput, EngineLayout, Gear, GearboxType, Input, Output, Pedals, ShiftOutcome,
     ShiftRequest, Tuning, Vehicle, VehicleClass, Wants,
@@ -80,6 +81,17 @@ pub struct Voice {
     pub layout: &'static dyn EngineLayout,
     pub idle_rpm: f64,
     pub redline_rpm: f64,
+    /// The starter is held.
+    pub starter: bool,
+    /// The gear engaged, 0 for none.
+    pub gear: u8,
+    /// The car's speed, m/s.
+    pub speed: f64,
+    /// Displacement, if the engine's data has it.
+    pub litres: Option<f64>,
+    pub turbo: bool,
+    /// The sound preset the engine's data names.
+    pub preset: Option<&'static GasPreset>,
 }
 
 /// What the game needs back from one call.
@@ -105,6 +117,8 @@ pub struct Session {
     pedals: Pedals,
     last: Option<Output>,
     speed: f64,
+    /// The starter was held at the last frame.
+    starter: bool,
     returned: f64,
     frames: u32,
     notice: Option<(String, f64)>,
@@ -158,6 +172,7 @@ impl Session {
             notice: None,
             logged_gear: None,
             was_running: true,
+            starter: false,
             gas: 0.0,
             previous: None,
             residual: 0.0,
@@ -168,15 +183,31 @@ impl Session {
     /// The engine's state for the synthesized sound. `None` before the first frame.
     pub fn voice(&self) -> Option<Voice> {
         let output = self.last.as_ref()?;
+        // The foot comes off the gas while the box is between gears.
+        let shifting = output.gear == Gear::Neutral && output.target_gear != Gear::Neutral;
         Some(Voice {
             rpm: output.engine_rpm(),
-            load: self.pedals.throttle(),
+            load: if shifting {
+                0.0
+            } else {
+                self.pedals.throttle()
+            },
             running: output.engine_running,
             limiter: output.limiter_active,
             cylinders: self.setup.cylinders,
             layout: self.setup.layout,
             idle_rpm: self.setup.idle_rpm,
             redline_rpm: self.setup.redline_rpm,
+            starter: self.starter,
+            gear: match output.gear {
+                Gear::Neutral => 0,
+                Gear::Reverse => 1,
+                Gear::Forward(n) => n,
+            },
+            speed: self.speed.abs(),
+            litres: self.setup.litres,
+            turbo: self.setup.turbo,
+            preset: self.setup.voice.as_deref().and_then(GasPreset::by_id),
         })
     }
 
@@ -280,6 +311,7 @@ impl Session {
             self.residual += blend * (seen - self.residual);
         }
         self.gas = gas;
+        self.starter = controls.starter;
         if model.has_clutch_pedal() {
             self.pedals
                 .update_assist(self.last.as_ref(), speed, self.setup.idle_rpm, dt);

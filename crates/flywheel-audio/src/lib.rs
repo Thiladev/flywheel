@@ -20,6 +20,7 @@ mod delay_line;
 mod engine_sound;
 mod engine_state;
 mod engine_voice;
+mod gas;
 mod high_pass;
 mod hybrid_engine;
 mod loop_player;
@@ -39,6 +40,10 @@ mod waveguide;
 pub use engine_sound::{EngineSound, EngineSoundSpec};
 pub use engine_state::EngineState;
 pub use engine_voice::EngineVoice;
+pub use gas::{
+    CylinderSpec, EngineFacts, GAS_RATE, GasEngine, GasPreset, GasSpec, MIC_POSITIONS, MicPosition,
+    Microphone, PipeSpec,
+};
 pub use hybrid_engine::{HybridEngine, HybridSpec};
 pub use pipe_engine::PipeEngine;
 pub use pipe_tuning::PipeTuning;

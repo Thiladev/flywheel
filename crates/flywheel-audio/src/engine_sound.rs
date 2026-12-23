@@ -303,6 +303,9 @@ mod tests {
             load,
             running: true,
             limiter: false,
+            starter: false,
+            gear: 0,
+            speed: 0.0,
             level: 1.0,
         }
     }
@@ -492,6 +495,9 @@ mod tests {
                 load: f64::INFINITY,
                 running: true,
                 limiter: false,
+                starter: false,
+                gear: 0,
+                speed: 0.0,
                 level: f64::NAN,
             },
             &mut out,

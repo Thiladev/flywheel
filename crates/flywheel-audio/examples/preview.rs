@@ -66,6 +66,9 @@ fn main() -> io::Result<()> {
             load,
             running: true,
             limiter,
+            starter: false,
+            gear: 0,
+            speed: 0.0,
             level: 1.0,
         };
         let span = redline - idle;

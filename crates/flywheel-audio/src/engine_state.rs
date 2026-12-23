@@ -9,6 +9,12 @@ pub struct EngineState {
     pub running: bool,
     /// The rev limiter is cutting fuel.
     pub limiter: bool,
+    /// The starter is held.
+    pub starter: bool,
+    /// The gear engaged, 0 for none.
+    pub gear: u8,
+    /// The vehicle's speed, m/s.
+    pub speed: f64,
     /// Overall level, 0 (silent) to 1.
     pub level: f64,
 }

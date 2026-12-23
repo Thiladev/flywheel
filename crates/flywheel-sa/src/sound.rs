@@ -1,4 +1,5 @@
-//! The synthesized engine sound (the pipe model, `PipeEngine`), played through the Windows wave out API on a thread of its own.
+//! The synthesized engine sound (one of `sound_models`), played through the Windows wave out API
+//! on a thread of its own.
 //!
 //! The game thread says what the engine is doing, once a frame ([`update`]). The thread renders
 //! the sound in small buffers from the latest state and keeps the device fed. If the game stops
@@ -8,23 +9,24 @@ use core::ffi::c_void;
 use std::{
     sync::{
         Mutex, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
 
-use flywheel_audio::{EngineSoundSpec, EngineState, EngineVoice, PipeEngine, Softened};
-use flywheel_drivetrain::{EngineLayout, InlineLayout};
+use flywheel_audio::{EngineState, EngineVoice};
 
-use crate::session::Voice;
+use crate::{
+    session::Voice,
+    sound_models::{Build, SAMPLE_RATE},
+    sound_settings::SoundSettings,
+};
 
-const SAMPLE_RATE: u32 = 44_100;
-/// Samples per buffer (23 ms) and the number of buffers queued: a little under 100 ms of delay.
-const BUFFER_SAMPLES: usize = 1024;
+const BUFFER_FRAMES: usize = 1024;
 const BUFFERS: usize = 4;
-/// Nothing above this frequency is played: the top of the sound is harsh. Chosen by ear.
-const CUTOFF_HZ: f64 = 3000.0;
+const CHANNELS: usize = 2;
+const BYTES_PER_FRAME: u32 = CHANNELS as u32 * 2;
 /// The sound fades out if the game has not updated it for this long.
 const STALE_AFTER: Duration = Duration::from_millis(150);
 
@@ -71,20 +73,18 @@ unsafe extern "system" {
     fn waveOutWrite(device: *mut c_void, header: *mut WaveHeader, size: u32) -> u32;
 }
 
-/// The state the game thread hands to the sound thread, as atomics so that neither waits.
+/// What the game thread last said.
+#[derive(Clone, Copy)]
+struct Latest {
+    voice: Voice,
+    settings: SoundSettings,
+    at: Instant,
+}
+
+/// The state the game thread hands to the sound thread.
 struct Shared {
-    start: Instant,
-    /// Milliseconds since `start` of the last update.
-    stamp: AtomicU64,
-    rpm: AtomicU32,
-    load: AtomicU32,
-    running: AtomicBool,
-    limiter: AtomicBool,
-    cylinders: AtomicU32,
-    /// How the cylinders are arranged. Behind a lock, which is only ever held to copy it.
-    layout: Mutex<&'static dyn EngineLayout>,
-    idle_rpm: AtomicU32,
-    redline_rpm: AtomicU32,
+    /// Behind a lock, which is only ever held to copy it.
+    latest: Mutex<Option<Latest>>,
     /// The device is open and the thread is playing.
     playing: AtomicBool,
 }
@@ -94,16 +94,7 @@ static STARTED: Mutex<bool> = Mutex::new(false);
 
 fn shared() -> &'static Shared {
     SHARED.get_or_init(|| Shared {
-        start: Instant::now(),
-        stamp: AtomicU64::new(0),
-        rpm: AtomicU32::new(0),
-        load: AtomicU32::new(0),
-        running: AtomicBool::new(false),
-        limiter: AtomicBool::new(false),
-        cylinders: AtomicU32::new(4),
-        layout: Mutex::new(&InlineLayout),
-        idle_rpm: AtomicU32::new(850.0f32.to_bits()),
-        redline_rpm: AtomicU32::new(6500.0f32.to_bits()),
+        latest: Mutex::new(None),
         playing: AtomicBool::new(false),
     })
 }
@@ -116,35 +107,16 @@ pub fn is_playing() -> bool {
 }
 
 /// Tells the sound what the engine is doing. Starts the sound thread the first time.
-pub fn update(voice: &Voice) {
+pub fn update(voice: &Voice, settings: SoundSettings) {
     ensure_started();
-    let shared = shared();
-    shared
-        .rpm
-        .store((voice.rpm as f32).to_bits(), Ordering::Relaxed);
-    shared
-        .load
-        .store((voice.load as f32).to_bits(), Ordering::Relaxed);
-    shared.running.store(voice.running, Ordering::Relaxed);
-    shared.limiter.store(voice.limiter, Ordering::Relaxed);
-    shared.cylinders.store(voice.cylinders, Ordering::Relaxed);
-    *shared.layout.lock().unwrap_or_else(PoisonError::into_inner) = voice.layout;
-    shared
-        .idle_rpm
-        .store((voice.idle_rpm as f32).to_bits(), Ordering::Relaxed);
-    shared
-        .redline_rpm
-        .store((voice.redline_rpm as f32).to_bits(), Ordering::Relaxed);
-    shared
-        .stamp
-        .store(shared.start.elapsed().as_millis() as u64, Ordering::Release);
-}
-
-/// A number that differs from one layout's name to another's, for telling when it changes.
-fn hash_of(name: &str) -> u32 {
-    name.bytes().fold(0x811c_9dc5, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
-    })
+    *shared()
+        .latest
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Latest {
+        voice: *voice,
+        settings,
+        at: Instant::now(),
+    });
 }
 
 fn ensure_started() {
@@ -172,10 +144,10 @@ fn ensure_started() {
 fn play(shared: &'static Shared) -> Result<(), String> {
     let format = WaveFormat {
         format_tag: WAVE_FORMAT_PCM,
-        channels: 1,
+        channels: CHANNELS as u16,
         samples_per_second: SAMPLE_RATE,
-        bytes_per_second: SAMPLE_RATE * 2,
-        block_align: 2,
+        bytes_per_second: SAMPLE_RATE * BYTES_PER_FRAME,
+        block_align: BYTES_PER_FRAME as u16,
         bits_per_sample: 16,
         extra_size: 0,
     };
@@ -196,13 +168,15 @@ fn play(shared: &'static Shared) -> Result<(), String> {
     }
 
     // The buffers and their headers live as long as the thread, at stable addresses.
-    let mut buffers: Vec<Vec<i16>> = (0..BUFFERS).map(|_| vec![0; BUFFER_SAMPLES]).collect();
+    let mut buffers: Vec<Vec<i16>> = (0..BUFFERS)
+        .map(|_| vec![0; BUFFER_FRAMES * CHANNELS])
+        .collect();
     let mut headers: Vec<Box<WaveHeader>> = buffers
         .iter_mut()
         .map(|buffer| {
             Box::new(WaveHeader {
                 data: buffer.as_mut_ptr().cast(),
-                length: (BUFFER_SAMPLES * 2) as u32,
+                length: BUFFER_FRAMES as u32 * BYTES_PER_FRAME,
                 recorded: 0,
                 user: 0,
                 flags: 0,
@@ -214,8 +188,8 @@ fn play(shared: &'static Shared) -> Result<(), String> {
         .collect();
     let header_size = core::mem::size_of::<WaveHeader>() as u32;
 
-    let mut synth: Option<(Softened<PipeEngine>, u32)> = None;
-    let mut float_buffer = vec![0.0f32; BUFFER_SAMPLES];
+    let mut synth: Option<(Option<Box<dyn EngineVoice>>, Build)> = None;
+    let mut float_buffer = vec![0.0f32; BUFFER_FRAMES * CHANNELS];
     let mut first = true;
     shared.playing.store(true, Ordering::Relaxed);
 
@@ -228,37 +202,33 @@ fn play(shared: &'static Shared) -> Result<(), String> {
                 continue;
             }
 
-            let state = read_state(shared);
-            // The engine is rebuilt if the vehicle's engine changed.
-            let wanted = (
-                shared.cylinders.load(Ordering::Relaxed),
-                f32::from_bits(shared.idle_rpm.load(Ordering::Relaxed)),
-                f32::from_bits(shared.redline_rpm.load(Ordering::Relaxed)),
-            );
-            let layout = *shared.layout.lock().unwrap_or_else(PoisonError::into_inner);
-            let key = wanted.0
-                ^ wanted.1.to_bits()
-                ^ wanted.2.to_bits().rotate_left(7)
-                ^ hash_of(layout.id());
-            if synth.as_ref().is_none_or(|(_, built)| *built != key) {
-                synth = PipeEngine::new(
-                    f64::from(SAMPLE_RATE),
-                    EngineSoundSpec {
-                        cylinders: wanted.0.clamp(1, 12),
-                        idle_rpm: f64::from(wanted.1),
-                        redline_rpm: f64::from(wanted.2),
-                    },
-                    layout,
-                )
-                .ok()
-                .map(|engine| {
-                    let rate = f64::from(SAMPLE_RATE);
-                    (Softened::new(engine, rate, CUTOFF_HZ), key)
-                });
-            }
-            match &mut synth {
-                Some((engine, _)) => engine.render(&state, &mut float_buffer),
-                None => float_buffer.fill(0.0),
+            let latest = *shared.latest.lock().unwrap_or_else(PoisonError::into_inner);
+            float_buffer.fill(0.0);
+            if let Some(Latest {
+                voice,
+                settings,
+                at,
+            }) = latest
+            {
+                // The engine is built anew if the vehicle's engine or the settings changed.
+                let wanted = Build::new(&voice, settings.model, settings.mic);
+                if synth.as_ref().is_none_or(|(_, built)| *built != wanted) {
+                    let started = Instant::now();
+                    synth = Some(((settings.model.build)(&voice, settings.mic), wanted));
+                    tracing::info!(
+                        "engine sound: model {}, preset {}, heard from {}, built in {} ms",
+                        settings.model.id,
+                        voice
+                            .preset
+                            .map_or("by cylinder count", flywheel_audio::GasPreset::id),
+                        settings.mic.id,
+                        started.elapsed().as_millis(),
+                    );
+                }
+                if let Some((Some(engine), _)) = &mut synth {
+                    let state = state_of(&voice, at.elapsed() < STALE_AFTER);
+                    engine.render_stereo(&state, &mut float_buffer);
+                }
             }
             for (out, sample) in buffers[index].iter_mut().zip(&float_buffer) {
                 *out = (sample * 32767.0) as i16;
@@ -283,17 +253,16 @@ fn play(shared: &'static Shared) -> Result<(), String> {
     }
 }
 
-fn read_state(shared: &Shared) -> EngineState {
-    let age = shared
-        .start
-        .elapsed()
-        .saturating_sub(Duration::from_millis(shared.stamp.load(Ordering::Acquire)));
-    let fresh = age < STALE_AFTER;
+/// `fresh`: the game is still saying what the engine does.
+fn state_of(voice: &Voice, fresh: bool) -> EngineState {
     EngineState {
-        rpm: f64::from(f32::from_bits(shared.rpm.load(Ordering::Relaxed))),
-        load: f64::from(f32::from_bits(shared.load.load(Ordering::Relaxed))),
-        running: shared.running.load(Ordering::Relaxed),
-        limiter: shared.limiter.load(Ordering::Relaxed),
+        rpm: voice.rpm,
+        load: voice.load,
+        running: voice.running,
+        limiter: voice.limiter,
+        starter: voice.starter,
+        gear: voice.gear,
+        speed: voice.speed,
         level: if fresh { 1.0 } else { 0.0 },
     }
 }

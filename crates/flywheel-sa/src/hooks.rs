@@ -26,6 +26,7 @@ use crate::{
     input::{self, Action, Bindings, DEFAULT_CONFIG, Mapper},
     session::{Controls, GAS_FLOOR, Response, Session, Sound},
     sound,
+    sound_settings::SoundSettings,
     stock::{Sample, Tracker, VehicleInfo},
     vehicles::Vehicles,
 };
@@ -98,6 +99,7 @@ struct Input {
     mapper: Mapper,
     hud: HudSettings,
     camera: CameraSettings,
+    sound: SoundSettings,
 }
 
 impl Input {
@@ -126,10 +128,12 @@ impl Input {
         let (bindings, warnings) = Bindings::parse(&text);
         let (hud, hud_warnings) = HudSettings::parse(&text);
         let (camera, camera_warnings) = CameraSettings::parse(&text);
+        let (sound, sound_warnings) = SoundSettings::parse(&text);
         for warning in warnings
             .into_iter()
             .chain(hud_warnings)
             .chain(camera_warnings)
+            .chain(sound_warnings)
         {
             tracing::warn!("{CONFIG_FILE}: {warning}");
         }
@@ -150,6 +154,7 @@ impl Input {
             mapper: Mapper::new(bindings),
             hud,
             camera,
+            sound,
         }
     }
 }
@@ -422,7 +427,11 @@ fn drive_with_flywheel(
         tracing::info!("{line}");
     }
     if let Some(voice) = active.session.voice() {
-        sound::update(&voice);
+        let settings = flywheel
+            .input
+            .as_ref()
+            .map_or_else(SoundSettings::default, |input| input.sound);
+        sound::update(&voice, settings);
     }
 
     // SAFETY: `car` is the live player vehicle, `gear` its `m_nCurrentGear`.

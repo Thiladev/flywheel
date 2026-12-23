@@ -129,6 +129,10 @@ pub struct EngineDef {
     /// What the engine sounds like: the name of a set of recordings, which the game's plugin
     /// knows. Without one, the engine has no recordings of its own.
     pub sound: Option<String>,
+    /// Displacement in litres, for an engine sound.
+    pub litres: Option<f64>,
+    /// The engine sound preset it is heard as.
+    pub voice: Option<String>,
     /// Kilograms times square metres.
     pub inertia: f64,
     /// Full-throttle torque, N·m, against engine speed, rpm. With a turbo, at full boost.
@@ -158,6 +162,10 @@ pub struct EngineTuning {
     pub redline_rpm: Option<f64>,
     pub idle_rpm: Option<f64>,
     pub sound: Option<String>,
+    /// Displacement in litres, for an engine sound.
+    pub litres: Option<f64>,
+    /// The engine sound preset it is heard as.
+    pub voice: Option<String>,
     pub inertia: Option<f64>,
     pub torque_curve: Option<Vec<(f64, f64)>>,
     pub turbo: Option<TurboDef>,
@@ -178,6 +186,8 @@ impl EngineTuning {
         pick(&mut self.redline_rpm, &over.redline_rpm);
         pick(&mut self.idle_rpm, &over.idle_rpm);
         pick(&mut self.sound, &over.sound);
+        pick(&mut self.litres, &over.litres);
+        pick(&mut self.voice, &over.voice);
         pick(&mut self.inertia, &over.inertia);
         pick(&mut self.torque_curve, &over.torque_curve);
         pick(&mut self.turbo, &over.turbo);
@@ -355,6 +365,8 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
         redline_rpm,
         idle_rpm: engine_tuning.idle_rpm.unwrap_or(IDLE_SHARE * redline_rpm),
         sound: engine_tuning.sound.clone(),
+        litres: engine_tuning.litres,
+        voice: engine_tuning.voice.clone(),
         inertia: engine_tuning
             .inertia
             .unwrap_or_else(|| (INERTIA_PER_TORQUE * peak).max(MIN_ENGINE_INERTIA)),
@@ -427,6 +439,12 @@ pub struct Vehicle {
     pub engine_name: String,
     /// What the engine sounds like, if it has recordings.
     pub sound: Option<String>,
+    /// The engine's displacement in litres, if known, for an engine sound.
+    pub litres: Option<f64>,
+    /// The engine sound preset the engine is heard as, if it names one.
+    pub voice: Option<String>,
+    /// Whether the engine has a turbo.
+    pub turbo: bool,
     /// Air drag: the force is `drag * v * |v|`.
     drag: f64,
     /// Rolling resistance at speed, N.
@@ -538,6 +556,9 @@ impl Vehicle {
             peak_torque: peak,
             engine_name: engine_def.name.clone(),
             sound: engine_def.sound.clone(),
+            litres: engine_def.litres,
+            voice: engine_def.voice.clone(),
+            turbo: engine_def.turbo.is_some(),
             drag: params.drag,
             rolling: params.rolling,
         })
@@ -694,6 +715,8 @@ mod tests {
             redline_rpm: Some(5200.0),
             idle_rpm: Some(750.0),
             sound: Some("test".to_owned()),
+            litres: None,
+            voice: None,
             inertia: Some(0.28),
             torque_curve: Some(vec![
                 (1000.0, 420.0),

@@ -118,6 +118,9 @@ mod tests {
             load: 0.8,
             running,
             limiter: false,
+            starter: false,
+            gear: 0,
+            speed: 0.0,
             level: 1.0,
         }
     }

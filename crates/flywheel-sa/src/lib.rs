@@ -28,6 +28,10 @@ mod input;
 // The camera motion's side that needs no game, tested on any host.
 pub mod camera;
 
+// The engine sounds and their settings, tested on any host; only the Windows plugin plays them.
+pub mod sound_models;
+pub mod sound_settings;
+
 // The HUD, drawn on a canvas the plugin and the preview example provide.
 pub mod hud;
 

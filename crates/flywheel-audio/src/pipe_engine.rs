@@ -279,6 +279,9 @@ mod tests {
             load,
             running: true,
             limiter: false,
+            starter: false,
+            gear: 0,
+            speed: 0.0,
             level: 1.0,
         }
     }

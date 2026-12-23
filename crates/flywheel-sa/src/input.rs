@@ -364,6 +364,13 @@ bumper = 0.35
 fov = 18
 # The tremble from about 60 km/h, and at a stall, a start and on the limiter, 0 to 3.
 shake = 1.0
+
+[sound]
+# "gas" simulates the gas in the engine: its cylinders, valves and pipes. "pipe" is the simpler
+# model of the pipes alone.
+model = "gas"
+# Where the gas model is heard from: "outside", "engine-bay" or "cabin".
+mic = "outside"
 "##;
 
 impl Default for Bindings {
@@ -408,8 +415,8 @@ impl Bindings {
             }
         };
         for (key, value) in &table {
-            // `[hud]` and `[camera]` are read by their own settings.
-            if key == "hud" || key == "camera" {
+            // `[hud]`, `[camera]` and `[sound]` are read by their own settings.
+            if key == "hud" || key == "camera" || key == "sound" {
                 continue;
             }
             if key != "input" {

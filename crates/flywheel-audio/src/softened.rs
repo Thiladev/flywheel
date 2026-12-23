@@ -68,6 +68,9 @@ mod tests {
             load: 1.0,
             running: true,
             limiter: false,
+            starter: false,
+            gear: 0,
+            speed: 0.0,
             level: 1.0,
         };
         let mut plain = engine();
