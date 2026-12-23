@@ -1,9 +1,6 @@
 [package]
 name = "flywheel-audio"
-description = "Game-agnostic synthesized engine sound, driven by the simulated revs."
+description = "Game-agnostic engine sound, simulated from the gas in a running engine."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-
-[dependencies]
-flywheel-drivetrain.workspace = true

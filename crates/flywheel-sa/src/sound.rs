@@ -1,4 +1,4 @@
-//! The synthesized engine sound (one of `sound_models`), played through the Windows wave out API
+//! The synthesized engine sound (the gas simulation of `flywheel_audio`), played through the Windows wave out API
 //! on a thread of its own.
 //!
 //! The game thread says what the engine is doing, once a frame ([`update`]). The thread renders
@@ -15,11 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use flywheel_audio::{EngineState, EngineVoice};
+use flywheel_audio::{EngineState, GAS_RATE, GasEngine};
 
 use crate::{
+    engine_sound::{self, Build},
     session::Voice,
-    sound_models::{Build, SAMPLE_RATE},
     sound_settings::SoundSettings,
 };
 
@@ -145,8 +145,8 @@ fn play(shared: &'static Shared) -> Result<(), String> {
     let format = WaveFormat {
         format_tag: WAVE_FORMAT_PCM,
         channels: CHANNELS as u16,
-        samples_per_second: SAMPLE_RATE,
-        bytes_per_second: SAMPLE_RATE * BYTES_PER_FRAME,
+        samples_per_second: GAS_RATE,
+        bytes_per_second: GAS_RATE * BYTES_PER_FRAME,
         block_align: BYTES_PER_FRAME as u16,
         bits_per_sample: 16,
         extra_size: 0,
@@ -188,7 +188,7 @@ fn play(shared: &'static Shared) -> Result<(), String> {
         .collect();
     let header_size = core::mem::size_of::<WaveHeader>() as u32;
 
-    let mut synth: Option<(Option<Box<dyn EngineVoice>>, Build)> = None;
+    let mut synth: Option<(GasEngine, Build)> = None;
     let mut float_buffer = vec![0.0f32; BUFFER_FRAMES * CHANNELS];
     let mut first = true;
     shared.playing.store(true, Ordering::Relaxed);
@@ -211,13 +211,12 @@ fn play(shared: &'static Shared) -> Result<(), String> {
             }) = latest
             {
                 // The engine is built anew if the vehicle's engine or the settings changed.
-                let wanted = Build::new(&voice, settings.model, settings.mic);
+                let wanted = Build::new(&voice, settings.mic);
                 if synth.as_ref().is_none_or(|(_, built)| *built != wanted) {
                     let started = Instant::now();
-                    synth = Some(((settings.model.build)(&voice, settings.mic), wanted));
+                    synth = Some((engine_sound::build(&voice, settings.mic), wanted));
                     tracing::info!(
-                        "engine sound: model {}, preset {}, heard from {}, built in {} ms",
-                        settings.model.id,
+                        "engine sound: preset {}, heard from {}, built in {} ms",
                         voice
                             .preset
                             .map_or("by cylinder count", flywheel_audio::GasPreset::id),
@@ -225,9 +224,9 @@ fn play(shared: &'static Shared) -> Result<(), String> {
                         started.elapsed().as_millis(),
                     );
                 }
-                if let Some((Some(engine), _)) = &mut synth {
+                if let Some((engine, _)) = &mut synth {
                     let state = state_of(&voice, at.elapsed() < STALE_AFTER);
-                    engine.render_stereo(&state, &mut float_buffer);
+                    engine.render(&state, &mut float_buffer);
                 }
             }
             for (out, sample) in buffers[index].iter_mut().zip(&float_buffer) {

@@ -8,10 +8,8 @@
 //! id = "rocketeer-455"
 //! name = "Rocketeer 455 V8"
 //! cylinders = 8
-//! layout = "v"                     # "inline", "v" (cross-plane), "flat-plane-v", "flat" or "rotary"
 //! redline_rpm = 5200
 //! idle_rpm = 750
-//! sound = "cutlass" # the recordings the plugin plays for it (a name the game's plugin knows)
 //! inertia = 0.28                   # kg·m²
 //! torque_curve = [[1000, 420], [3200, 640], [5200, 470]]     # rpm, N·m
 //! [engine.turbo]                   # optional: the curve above is then the torque at full boost
@@ -54,34 +52,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::layout::{
-    EngineLayout, FlatLayout, FlatPlaneVLayout, InlineLayout, RotaryLayout, VLayout,
-};
 use crate::power::DEFAULT_BOOST_LOAD;
 use crate::vehicle::{EngineTuning, GearboxTuning, Tuning, TurboDef};
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum LayoutEntry {
-    Inline,
-    V,
-    #[serde(rename = "flat-plane-v")]
-    FlatPlaneV,
-    Flat,
-    Rotary,
-}
-
-impl From<LayoutEntry> for &'static dyn EngineLayout {
-    fn from(layout: LayoutEntry) -> Self {
-        match layout {
-            LayoutEntry::Inline => &InlineLayout,
-            LayoutEntry::V => &VLayout,
-            LayoutEntry::FlatPlaneV => &FlatPlaneVLayout,
-            LayoutEntry::Flat => &FlatLayout,
-            LayoutEntry::Rotary => &RotaryLayout,
-        }
-    }
-}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,10 +87,8 @@ struct EngineEntry {
     id: String,
     name: Option<String>,
     cylinders: Option<u32>,
-    layout: Option<LayoutEntry>,
     redline_rpm: Option<f64>,
     idle_rpm: Option<f64>,
-    sound: Option<String>,
     litres: Option<f64>,
     voice: Option<String>,
     inertia: Option<f64>,
@@ -131,10 +101,8 @@ impl EngineEntry {
         EngineTuning {
             name: self.name.clone(),
             cylinders: self.cylinders,
-            layout: self.layout.map(Into::into),
             redline_rpm: self.redline_rpm,
             idle_rpm: self.idle_rpm,
-            sound: self.sound.clone(),
             litres: self.litres,
             voice: self.voice.clone(),
             inertia: self.inertia,
@@ -394,7 +362,6 @@ mod tests {
         id = "rocketeer-455"
         name = "Rocketeer 455 V8"
         cylinders = 8
-        layout = "v"
         redline_rpm = 5200
         idle_rpm = 750
         inertia = 0.28
@@ -443,7 +410,6 @@ mod tests {
         assert_eq!(tuning.engine.cylinders, Some(8));
         // Kilometres per hour in the file, metres per second in the tuning.
         assert!((tuning.top_speed.unwrap() - 200.0 / 3.6).abs() < 1e-9);
-        assert_eq!(tuning.engine.layout.map(EngineLayout::id), Some("v"));
         assert_eq!(
             tuning.engine.torque_curve,
             Some(vec![(1000.0, 420.0), (3200.0, 640.0), (5200.0, 470.0)])

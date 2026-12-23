@@ -6,8 +6,8 @@
 
 use flywheel_audio::GasPreset;
 use flywheel_drivetrain::{
-    ClutchInput, DriverInput, EngineLayout, Gear, GearboxType, Input, Output, Pedals, ShiftOutcome,
-    ShiftRequest, Tuning, Vehicle, VehicleClass, Wants,
+    ClutchInput, DriverInput, Gear, GearboxType, Input, Output, Pedals, ShiftOutcome, ShiftRequest,
+    Tuning, Vehicle, VehicleClass, Wants,
 };
 
 use crate::derive::{UNITS_TO_MS, build_tuned};
@@ -70,7 +70,7 @@ pub struct Sound {
     pub silent: bool,
 }
 
-/// What the synthesized engine sound needs from the simulation.
+/// What the engine sound needs from the simulation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Voice {
     pub rpm: f64,
@@ -78,7 +78,6 @@ pub struct Voice {
     pub running: bool,
     pub limiter: bool,
     pub cylinders: u32,
-    pub layout: &'static dyn EngineLayout,
     pub idle_rpm: f64,
     pub redline_rpm: f64,
     /// The starter is held.
@@ -180,7 +179,7 @@ impl Session {
         })
     }
 
-    /// The engine's state for the synthesized sound. `None` before the first frame.
+    /// The engine's state for the sound. `None` before the first frame.
     pub fn voice(&self) -> Option<Voice> {
         let output = self.last.as_ref()?;
         // The foot comes off the gas while the box is between gears.
@@ -195,7 +194,6 @@ impl Session {
             running: output.engine_running,
             limiter: output.limiter_active,
             cylinders: self.setup.cylinders,
-            layout: self.setup.layout,
             idle_rpm: self.setup.idle_rpm,
             redline_rpm: self.setup.redline_rpm,
             starter: self.starter,

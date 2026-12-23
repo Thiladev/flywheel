@@ -582,9 +582,6 @@ dependencies = [
 [[package]]
 name = "flywheel-audio"
 version = "0.1.0"
-dependencies = [
- "flywheel-drivetrain",
-]
 
 [[package]]
 name = "flywheel-camera"

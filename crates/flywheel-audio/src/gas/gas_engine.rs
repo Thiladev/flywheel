@@ -4,7 +4,7 @@ use super::{
     DT, GAS_RATE, clamp, gas_core::GasCore, gas_spec::GasSpec, microphone::Microphone,
     studio::Studio,
 };
-use crate::{engine_state::EngineState, engine_voice::EngineVoice};
+use crate::engine_state::EngineState;
 
 /// How fast the crank follows the revs it is given, and the output its level, s.
 const RPM_FOLLOW_TIME: f64 = 0.025;
@@ -65,20 +65,9 @@ impl GasEngine {
         }
         target
     }
-}
 
-impl EngineVoice for GasEngine {
-    fn render(&mut self, state: &EngineState, out: &mut [f32]) {
-        let mut stereo = [0.0_f32; 512];
-        for chunk in out.chunks_mut(stereo.len() / 2) {
-            self.render_stereo(state, &mut stereo[..chunk.len() * 2]);
-            for (sample, pair) in chunk.iter_mut().zip(stereo.as_chunks::<2>().0) {
-                *sample = 0.5 * (pair[0] + pair[1]);
-            }
-        }
-    }
-
-    fn render_stereo(&mut self, state: &EngineState, out: &mut [f32]) {
+    /// Fills `out` with the next samples of the sound for `state`, left and right in turn.
+    pub fn render(&mut self, state: &EngineState, out: &mut [f32]) {
         let target = self.drive(state);
         let level = clamp(state.level, 0.0, 1.0);
         let crank = DT / RPM_FOLLOW_TIME;

@@ -323,7 +323,7 @@ pub fn engine_sound(vehicle: *mut Vehicle) -> Option<Sound> {
     if active.car != vehicle as usize {
         return None;
     }
-    // The synthesized engine replaces the game's engine note, which is then silent.
+    // Our engine sound replaces the game's engine note, which is then silent.
     let mut note = active.session.sound()?;
     if sound::is_playing() {
         note.silent = true;

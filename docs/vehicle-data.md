@@ -22,13 +22,6 @@ chosen by the cylinder count; without `litres`, the preset's size is kept, scale
 A diesel preset is always turbocharged. A test checks that every engine shipped names a preset and
 is heard.
 
-An engine can name a `sound`: the recordings of the game's own engines that its sound is made
-from (`cutlass`, `90s`, `macktruck`, ...; the names are in the plugin's `engine_banks.toml`, with the
-game's bank numbers). They would be texture on top of the synthesized sound, which gets its pitch from
-the engine's revs and cylinders. An engine with no `sound`, such as the stock one a vehicle without
-an entry gets, is heard as the synthesizer alone. The sound goes with the engine, not the car, so
-a vehicle that is given another engine would be heard with that engine's recordings. The plugin does not play the recordings for now (the synthesizer alone sounded better); the key is read and kept, and the `engine_preview` example uses it. `layout` is for the pipe model: the gas model has its own arrangement in the preset.
-
 A `mass` entry (kg) sets the mass the simulation moves. Bikes use it: the game gives them 350 to
 800 kg for its physics, and the game only takes the velocity change back, so the simulation can
 use the bike and its rider.
@@ -59,7 +52,7 @@ neutral, or one cut off by the clutch during a shift, has none, so the boost fal
 pedal down. The two loads where boost starts and is full are `boost_load` (default `[0.1, 0.5]`):
 a small turbo reaches full boost at a low load, a big one needs the engine pushed harder. It then follows the target with those delays: floored at 2500 rpm in a high gear
 there is little to start with, and the torque arrives as the revs climb. The level is in the
-drivetrain's output (`boost`) and in the log line, for the engine sound to use later.
+drivetrain's output (`boost`) and in the log line, but the engine sound spools its own turbo and does not read it.
 
 Three engines have one so far: the Subari 2.0 (a moderate lag), the Nissen RB26 (twin turbos,
 quick) and the Ferrero 2.9 (big turbos, a long lag and then all at once).

@@ -15,7 +15,6 @@ use crate::differential::DriveLayout;
 use crate::drivetrain::Drivetrain;
 use crate::error::{ConfigError, ensure, positive};
 use crate::gearbox::{Gear, GearRatios};
-use crate::layout::{EngineLayout, InlineLayout};
 use crate::models::{Fitting, GearboxType, JOIN_MAX_SHARE};
 use crate::models::{HPattern, ManualPattern, Sequential};
 use crate::power::{Engine, EngineSpec, Turbo};
@@ -123,12 +122,8 @@ pub struct EngineDef {
     /// What it is called.
     pub name: String,
     pub cylinders: u32,
-    pub layout: &'static dyn EngineLayout,
     pub redline_rpm: f64,
     pub idle_rpm: f64,
-    /// What the engine sounds like: the name of a set of recordings, which the game's plugin
-    /// knows. Without one, the engine has no recordings of its own.
-    pub sound: Option<String>,
     /// Displacement in litres, for an engine sound.
     pub litres: Option<f64>,
     /// The engine sound preset it is heard as.
@@ -158,10 +153,8 @@ impl EngineDef {
 pub struct EngineTuning {
     pub name: Option<String>,
     pub cylinders: Option<u32>,
-    pub layout: Option<&'static dyn EngineLayout>,
     pub redline_rpm: Option<f64>,
     pub idle_rpm: Option<f64>,
-    pub sound: Option<String>,
     /// Displacement in litres, for an engine sound.
     pub litres: Option<f64>,
     /// The engine sound preset it is heard as.
@@ -182,10 +175,8 @@ impl EngineTuning {
         }
         pick(&mut self.name, &over.name);
         pick(&mut self.cylinders, &over.cylinders);
-        pick(&mut self.layout, &over.layout);
         pick(&mut self.redline_rpm, &over.redline_rpm);
         pick(&mut self.idle_rpm, &over.idle_rpm);
-        pick(&mut self.sound, &over.sound);
         pick(&mut self.litres, &over.litres);
         pick(&mut self.voice, &over.voice);
         pick(&mut self.inertia, &over.inertia);
@@ -361,10 +352,8 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
         cylinders: engine_tuning
             .cylinders
             .unwrap_or_else(|| cylinders_for(spec.class, peak)),
-        layout: engine_tuning.layout.unwrap_or(&InlineLayout),
         redline_rpm,
         idle_rpm: engine_tuning.idle_rpm.unwrap_or(IDLE_SHARE * redline_rpm),
-        sound: engine_tuning.sound.clone(),
         litres: engine_tuning.litres,
         voice: engine_tuning.voice.clone(),
         inertia: engine_tuning
@@ -428,8 +417,6 @@ pub struct Vehicle {
     pub idle_rpm: f64,
     /// For an engine sound.
     pub cylinders: u32,
-    /// How the cylinders are arranged, for an engine sound.
-    pub layout: &'static dyn EngineLayout,
     pub forward_gears: u8,
     pub gearbox: GearboxType,
     /// How a manual gearbox's lever works on this vehicle.
@@ -437,8 +424,6 @@ pub struct Vehicle {
     pub peak_torque: f64,
     /// The engine's name.
     pub engine_name: String,
-    /// What the engine sounds like, if it has recordings.
-    pub sound: Option<String>,
     /// The engine's displacement in litres, if known, for an engine sound.
     pub litres: Option<f64>,
     /// The engine sound preset the engine is heard as, if it names one.
@@ -549,13 +534,11 @@ impl Vehicle {
             redline_rpm,
             idle_rpm: engine_def.idle_rpm,
             cylinders: engine_def.cylinders,
-            layout: engine_def.layout,
             forward_gears: params.ratios.forward_gears(),
             gearbox,
             pattern,
             peak_torque: peak,
             engine_name: engine_def.name.clone(),
-            sound: engine_def.sound.clone(),
             litres: engine_def.litres,
             voice: engine_def.voice.clone(),
             turbo: engine_def.turbo.is_some(),
@@ -587,7 +570,6 @@ fn cylinders_for(class: VehicleClass, peak_torque: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::VLayout;
 
     /// A mid-sized rear-drive car.
     fn spec() -> VehicleSpec {
@@ -711,10 +693,8 @@ mod tests {
         EngineTuning {
             name: Some("Test V8".to_owned()),
             cylinders: Some(8),
-            layout: Some(&VLayout),
             redline_rpm: Some(5200.0),
             idle_rpm: Some(750.0),
-            sound: Some("test".to_owned()),
             litres: None,
             voice: None,
             inertia: Some(0.28),
@@ -742,7 +722,6 @@ mod tests {
         assert_eq!(params.engine.name, "Test V8");
         assert_eq!(params.engine.peak_torque(), 640.0);
         assert_eq!(params.engine.cylinders, 8);
-        assert_eq!(params.engine.layout.id(), "v");
         assert_eq!(params.engine.idle_rpm, 750.0);
         let vehicle = Vehicle::build_params(&params, 0.0, GearboxType::MANUAL).unwrap();
         assert_eq!(vehicle.peak_torque, 640.0);

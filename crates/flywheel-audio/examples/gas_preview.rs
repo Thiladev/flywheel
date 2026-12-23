@@ -11,7 +11,7 @@
 
 use std::{fs, io, path::PathBuf, time::Instant};
 
-use flywheel_audio::{EngineState, EngineVoice, GAS_RATE, GasEngine, GasPreset, MIC_POSITIONS};
+use flywheel_audio::{EngineState, GAS_RATE, GasEngine, GasPreset, MIC_POSITIONS};
 
 /// Frames a call, as the game's sound thread asks for them.
 const BLOCK: usize = 1024;
@@ -40,7 +40,7 @@ fn main() -> io::Result<()> {
             for i in 0..blocks {
                 let now = state(i as f64 / blocks as f64);
                 let started = Instant::now();
-                engine.render_stereo(&now, &mut block);
+                engine.render(&now, &mut block);
                 spent += started.elapsed().as_secs_f64();
                 samples.extend(block.iter().map(|&x| (x * 32767.0) as i16));
             }

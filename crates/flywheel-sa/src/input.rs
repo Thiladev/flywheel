@@ -366,10 +366,7 @@ fov = 18
 shake = 1.0
 
 [sound]
-# "gas" simulates the gas in the engine: its cylinders, valves and pipes. "pipe" is the simpler
-# model of the pipes alone.
-model = "gas"
-# Where the gas model is heard from: "outside", "engine-bay" or "cabin".
+# Where the engine is heard from: "outside", "engine-bay" or "cabin".
 mic = "outside"
 "##;
 

@@ -1,4 +1,4 @@
-use crate::{EngineState, EngineVoice};
+use crate::EngineState;
 
 use super::{
     EngineFacts, GAS_RATE, GasEngine, GasPreset, GasSpec, MIC_POSITIONS, gas_core::GasCore,
@@ -29,7 +29,7 @@ fn state(rpm: f64, load: f64) -> EngineState {
 fn play(voice: &mut GasEngine, state: EngineState, seconds: f64) -> Vec<f32> {
     let mut out = vec![0.0; (seconds * f64::from(GAS_RATE)) as usize * 2];
     for block in out.chunks_mut(2048) {
-        voice.render_stereo(&state, block);
+        voice.render(&state, block);
     }
     out
 }
@@ -195,7 +195,7 @@ fn the_limiter_changes_the_sound() {
 }
 
 #[test]
-fn two_banks_are_heard_in_stereo_and_mono_is_their_mix() {
+fn two_banks_are_heard_in_stereo() {
     let out = play(&mut engine(preset("muscle-v8")), state(3000.0, 0.8), 0.5);
     assert!(
         out.as_chunks::<2>()
@@ -203,14 +203,6 @@ fn two_banks_are_heard_in_stereo_and_mono_is_their_mix() {
             .iter()
             .any(|f| (f[0] - f[1]).abs() > 0.01)
     );
-    let mut mono = vec![0.0; out.len() / 2];
-    let mut voice = engine(preset("muscle-v8"));
-    for block in mono.chunks_mut(1024) {
-        voice.render(&state(3000.0, 0.8), block);
-    }
-    for (m, f) in mono.iter().zip(out.as_chunks::<2>().0) {
-        assert!((m - 0.5 * (f[0] + f[1])).abs() < 1e-6);
-    }
 }
 
 #[test]

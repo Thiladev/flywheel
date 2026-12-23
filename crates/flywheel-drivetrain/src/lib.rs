@@ -44,7 +44,6 @@ mod differential;
 mod drivetrain;
 mod error;
 mod gearbox;
-mod layout;
 mod models;
 mod pedals;
 mod power;
@@ -63,9 +62,6 @@ pub use gearbox::{
     Gear, GearRatios, Gearbox, GearboxInput, HPatternGearbox, HydraulicAutomaticGearbox,
     HydraulicAutomaticSpec, LockupSpec, SequentialGearbox, ShiftOutcome, ShiftRequest,
     SingleSpeedGearbox,
-};
-pub use layout::{
-    EngineLayout, Firing, FlatLayout, FlatPlaneVLayout, InlineLayout, RotaryLayout, VLayout,
 };
 pub use models::{
     Built, DriverInput, Fitting, GearboxModel, GearboxType, JOIN_MAX_SHARE, JOIN_STANDSTILL,

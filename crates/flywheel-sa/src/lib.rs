@@ -10,14 +10,6 @@ pub mod stock;
 // The engines and vehicles the plugin knows, from built-in data and the user's files.
 pub mod vehicles;
 
-// The game's own sound banks (phase 7), read from its audio folder.
-pub mod banks;
-
-// Which banks each model's engine sound uses.
-pub mod engine_banks;
-pub mod engine_recordings;
-pub mod engine_voices;
-
 // The stock handling read from the game's data files, for tools.
 pub mod stock_data;
 
@@ -28,8 +20,8 @@ mod input;
 // The camera motion's side that needs no game, tested on any host.
 pub mod camera;
 
-// The engine sounds and their settings, tested on any host; only the Windows plugin plays them.
-pub mod sound_models;
+// The engine sound and its settings, tested on any host; only the Windows plugin plays it.
+pub mod engine_sound;
 pub mod sound_settings;
 
 // The HUD, drawn on a canvas the plugin and the preview example provide.
