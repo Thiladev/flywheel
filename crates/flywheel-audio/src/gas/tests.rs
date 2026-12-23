@@ -180,6 +180,33 @@ fn a_turbo_the_game_models_makes_the_game_s_boost_and_vents_it_on_a_lift() {
 }
 
 #[test]
+fn a_jump_in_the_game_s_boost_reaches_the_pipes_gradually() {
+    let spec = GasPreset::by_id("semi-truck-diesel")
+        .unwrap()
+        .fitted(EngineFacts {
+            cylinders: 6,
+            litres: None,
+            idle_rpm: 700.0,
+            redline_rpm: 3000.0,
+            turbo: true,
+        });
+    let full = spec.boost_bar * 1e5;
+    let mut core = GasCore::new(spec);
+    core.ignition = true;
+    core.omega = 200.0;
+    core.given_boost = 1.0;
+    core.given_shaft = 1.0;
+    let mut largest = 0.0_f64;
+    for _ in 0..(0.5 * super::SR) as usize {
+        let before = core.boost;
+        core.step();
+        largest = largest.max((core.boost - before).abs());
+    }
+    assert!(largest < 1e-3 * full, "{}", largest / full);
+    assert!(core.boost > 0.98 * full, "{}", core.boost / full);
+}
+
+#[test]
 fn the_idle_governor_settles_inside_its_range() {
     for preset in GasPreset::all() {
         let spec = preset.spec();
