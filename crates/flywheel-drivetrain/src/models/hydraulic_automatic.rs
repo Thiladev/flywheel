@@ -13,6 +13,7 @@ use super::join_gear;
 use super::{
     Built, DriverInput, Fitting, GearboxModel, JOIN_STANDSTILL, LeverControl, ManualPattern, Wants,
 };
+use crate::Intake;
 use crate::coupling::TorqueConverter;
 use crate::curve::Curve;
 use crate::error::ConfigError;
@@ -125,6 +126,7 @@ impl GearboxModel for HydraulicAutomatic {
             fitting.ratios,
             fitting.redline_rpm,
             fitting.torque_curve.clone(),
+            fitting.intake,
         );
         let gearbox =
             HydraulicAutomaticGearbox::new(fitting.ratios.clone(), spec)?.in_gear(gear)?;
@@ -211,7 +213,12 @@ impl GearboxModel for HydraulicAutomatic {
 }
 
 /// The shift schedule for these ratios and this engine.
-fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> HydraulicAutomaticSpec {
+fn schedule(
+    ratios: &GearRatios,
+    redline_rpm: f64,
+    engine_torque: Curve,
+    intake: &'static dyn Intake,
+) -> HydraulicAutomaticSpec {
     let upshift_rpm = (
         UPSHIFT_SHARES.0 * redline_rpm,
         UPSHIFT_SHARES.1 * redline_rpm,
@@ -229,6 +236,8 @@ fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> Hydr
             down(DOWNSHIFT_SHARES.1, upshift_rpm.1),
         ),
         engine_torque,
+        intake,
+        redline_rpm,
         pedal_exponent: PEDAL_EXPONENT,
         upshift_load_margin: LOAD_MARGIN,
         min_shift_interval: MIN_SHIFT_INTERVAL,
@@ -249,6 +258,7 @@ fn schedule(ratios: &GearRatios, redline_rpm: f64, engine_torque: Curve) -> Hydr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ThrottledIntake;
     use crate::models::HPattern;
 
     fn driver(requested: ShiftRequest, gear: Gear, range: Option<u8>) -> DriverInput {
@@ -355,7 +365,7 @@ mod tests {
     fn the_shift_schedule_is_in_the_shape_the_research_gives() {
         let ratios = GearRatios::new([3.1, 1.8, 1.3, 1.0], 3.0, 3.5, 0.92).unwrap();
         let curve = Curve::new([(1000.0, 100.0), (4000.0, 150.0), (6500.0, 120.0)]).unwrap();
-        let spec = schedule(&ratios, 6500.0, curve);
+        let spec = schedule(&ratios, 6500.0, curve, &ThrottledIntake);
         // Light-throttle upshift at about 1500-1900 rpm, flat-out near the redline.
         assert!((1500.0..1900.0).contains(&spec.upshift_rpm.0), "{spec:?}");
         assert!(spec.upshift_rpm.1 > 0.8 * 6500.0, "{spec:?}");
@@ -378,6 +388,7 @@ mod tests {
                     redline_rpm: 6500.0,
                     peak_torque: 200.0,
                     torque_curve: Curve::constant(150.0),
+                    intake: &ThrottledIntake,
                     pattern: &HPattern,
                 })
                 .unwrap()

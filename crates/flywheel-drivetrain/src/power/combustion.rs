@@ -1,4 +1,4 @@
-use super::{PowerInput, PowerSource};
+use super::{Intake, PowerInput, PowerSource};
 use crate::curve::Curve;
 use crate::error::{ConfigError, ensure, positive};
 use crate::units::{rad_s_to_rpm, rpm_to_rad_s};
@@ -51,6 +51,8 @@ pub struct EngineSpec {
     pub torque_curve: Curve,
     /// A turbocharger, if the engine has one.
     pub turbo: Option<Turbo>,
+    /// How the pedal becomes torque.
+    pub intake: &'static dyn Intake,
     /// Crankshaft, flywheel and clutch-side rotating inertia, kg·m².
     pub inertia: f64,
     /// Closed-throttle drag at zero RPM (friction and pumping losses), N·m.
@@ -91,6 +93,8 @@ pub struct Engine {
     boost: f64,
     /// Throttle that exactly balances friction at idle speed (the idle controller's feed-forward).
     idle_hold: f64,
+    /// How full the engine is with what the driver asks for, 0 to 1: it lags the pedal.
+    filled: f64,
 }
 
 impl Engine {
@@ -169,6 +173,7 @@ impl Engine {
             crank_time: 0.0,
             boost: 0.0,
             idle_hold: 0.0,
+            filled: 0.0,
         };
         let idle_speed = rpm_to_rad_s(engine.spec.idle_rpm);
         let closed = engine.closed_torque(idle_speed);
@@ -277,6 +282,7 @@ impl PowerSource for Engine {
 
         if !self.running {
             self.boost = 0.0;
+            self.filled = 0.0;
             let mut torque = closed;
             if input.starter {
                 let cranking = rpm_to_rad_s(self.spec.cranking_rpm);
@@ -304,10 +310,22 @@ impl PowerSource for Engine {
         let idle_throttle = (self.idle_hold
             + self.spec.idle_gain * (idle_speed - self.speed) / idle_speed)
             .clamp(0.0, self.spec.idle_max_throttle);
+        // What the driver asks for gets there through the intake; the idle controller works on
+        // what is there.
+        let asked = self
+            .spec
+            .intake
+            .fill(input.throttle.clamp(0.0, 1.0), rpm / self.spec.limiter_rpm);
+        let lag = self.spec.intake.lag(rpm);
+        if lag > 0.0 {
+            self.filled += (asked - self.filled) * (1.0 - (-dt / lag).exp());
+        } else {
+            self.filled = asked;
+        }
         let throttle = if self.limiter_cut {
             0.0
         } else {
-            input.throttle.clamp(0.0, 1.0).max(idle_throttle)
+            self.filled.max(idle_throttle)
         };
 
         self.spool(rpm, throttle, input.load.clamp(0.0, 1.0), dt);
@@ -326,9 +344,11 @@ impl PowerSource for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::power::{FuelMetered, ThrottledIntake};
 
     fn spec(turbo: bool) -> EngineSpec {
         EngineSpec {
+            intake: &FuelMetered,
             torque_curve: Curve::new([
                 (1000.0, 200.0),
                 (3000.0, 340.0),
@@ -460,6 +480,18 @@ mod tests {
         let mut engine = running(true);
         hold(&mut engine, 5000.0, 0.4, 5.0);
         assert!((0.3..0.5).contains(&engine.boost()), "{}", engine.boost());
+    }
+
+    #[test]
+    fn a_throttled_engine_takes_a_moment_to_answer_the_pedal() {
+        let mut spec = spec(false);
+        spec.intake = &ThrottledIntake;
+        let mut engine = Engine::new(spec).unwrap();
+        engine.ignite();
+        hold(&mut engine, 1500.0, 0.0, 1.0);
+        let first = hold(&mut engine, 1500.0, 1.0, 1.0 / 240.0);
+        let later = hold(&mut engine, 1500.0, 1.0, 0.5);
+        assert!(first < 0.2 * later, "{first} then {later}");
     }
 
     #[test]

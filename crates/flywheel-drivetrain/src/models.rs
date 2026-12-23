@@ -12,6 +12,7 @@
 use core::fmt;
 use std::ops::Deref;
 
+use crate::Intake;
 use crate::coupling::Coupling;
 use crate::curve::Curve;
 use crate::error::ConfigError;
@@ -47,6 +48,8 @@ pub struct Fitting<'a> {
     pub peak_torque: f64,
     /// The engine's full-throttle torque against rpm.
     pub torque_curve: Curve,
+    /// How the engine's pedal becomes torque.
+    pub intake: &'static dyn Intake,
     /// How a manual gearbox's lever works here.
     pub pattern: &'a dyn ManualPattern,
 }

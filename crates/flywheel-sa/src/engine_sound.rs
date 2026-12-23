@@ -74,6 +74,7 @@ mod tests {
             let voice = Voice {
                 rpm: 0.0,
                 load: 0.0,
+                boost: 0.0,
                 running: true,
                 limiter: false,
                 cylinders: number(engine, "cylinders") as u32,
@@ -91,6 +92,7 @@ mod tests {
                 let state = EngineState {
                     rpm,
                     load,
+                    boost: 0.6,
                     running: true,
                     limiter: false,
                     starter: false,

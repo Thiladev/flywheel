@@ -4,6 +4,7 @@ use super::{
     blow_off_valve::BlowOffValve,
     diesel::Diesel,
     flutter_valve::FlutterValve,
+    following_turbo::FollowingTurbo,
     gas_spec::{CylinderSpec, EngineFacts, GasSpec, PipeSpec},
     loose_flap::LooseFlap,
     naturally_aspirated::NaturallyAspirated,
@@ -825,7 +826,8 @@ impl GasPreset {
     }
 
     /// This preset made into the engine `facts` describe: its revs, its displacement, its
-    /// turbo or lack of one, and its number of cylinders.
+    /// turbo or lack of one, and its number of cylinders. A turbo the game has follows the
+    /// game's boost; a diesel's without one spools itself.
     #[must_use]
     pub fn fitted(&self, facts: EngineFacts) -> GasSpec {
         let mut spec = self.spec();
@@ -848,6 +850,10 @@ impl GasPreset {
             spec.boost_bar = ADDED_BOOST;
             spec.spool = 1.0;
             spec.relief = &BlowOffValve;
+        }
+        if facts.turbo {
+            // The game works out the boost, so that it is heard as it is felt.
+            spec.aspiration = &FollowingTurbo;
         } else if !turbo && spec.aspiration.turbocharged() {
             spec.aspiration = &NaturallyAspirated;
             spec.boost_bar = 0.0;

@@ -17,7 +17,7 @@ use crate::error::{ConfigError, ensure, positive};
 use crate::gearbox::{Gear, GearRatios};
 use crate::models::{Fitting, GearboxType, JOIN_MAX_SHARE};
 use crate::models::{HPattern, ManualPattern, Sequential};
-use crate::power::{Engine, EngineSpec, Turbo};
+use crate::power::{Engine, EngineSpec, FuelMetered, Intake, ThrottledIntake, Turbo};
 use crate::units::{rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
 
 const GRAVITY: f64 = 9.81;
@@ -87,6 +87,12 @@ const TORQUE_SHAPE: [(f64, f64); 8] = [
     (1.00, 0.78),
     (1.08, 0.60),
 ];
+/// With the throttle shut, an engine of known size holds back with this mean pressure on its
+/// pistons at rest, bar, and this much more at its redline: friction and pumping.
+const BRAKING_BAR_AT_REST: f64 = 0.7;
+const BRAKING_BAR_RISE: f64 = 1.5;
+/// One of unknown size holds back with these shares of its peak torque, at rest and at the
+/// redline.
 const FRICTION_BASE_SHARE: f64 = 0.07;
 const FRICTION_AT_REDLINE_SHARE: f64 = 0.25;
 const STARTER_TORQUE_SHARE: f64 = 0.46;
@@ -124,8 +130,12 @@ pub struct EngineDef {
     pub cylinders: u32,
     pub redline_rpm: f64,
     pub idle_rpm: f64,
-    /// Displacement in litres, for an engine sound.
+    /// Displacement in litres: it sets the engine braking, and an engine sound uses it.
     pub litres: Option<f64>,
+    /// The displacement the engine brakes as, where that is not `litres` (a rotary).
+    pub braking_litres: Option<f64>,
+    /// How the pedal becomes torque.
+    pub intake: &'static dyn Intake,
     /// The engine sound preset it is heard as.
     pub voice: Option<String>,
     /// Kilograms times square metres.
@@ -155,8 +165,12 @@ pub struct EngineTuning {
     pub cylinders: Option<u32>,
     pub redline_rpm: Option<f64>,
     pub idle_rpm: Option<f64>,
-    /// Displacement in litres, for an engine sound.
+    /// Displacement in litres: it sets the engine braking, and an engine sound uses it.
     pub litres: Option<f64>,
+    /// The displacement the engine brakes as, where that is not `litres` (a rotary).
+    pub braking_litres: Option<f64>,
+    /// How the pedal becomes torque. Without it, what the vehicle's fuel calls for.
+    pub intake: Option<&'static dyn Intake>,
     /// The engine sound preset it is heard as.
     pub voice: Option<String>,
     pub inertia: Option<f64>,
@@ -178,6 +192,8 @@ impl EngineTuning {
         pick(&mut self.redline_rpm, &over.redline_rpm);
         pick(&mut self.idle_rpm, &over.idle_rpm);
         pick(&mut self.litres, &over.litres);
+        pick(&mut self.braking_litres, &over.braking_litres);
+        pick(&mut self.intake, &over.intake);
         pick(&mut self.voice, &over.voice);
         pick(&mut self.inertia, &over.inertia);
         pick(&mut self.torque_curve, &over.torque_curve);
@@ -344,6 +360,16 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
     let curve = Curve::new(torque_curve.clone())?;
     let peak = torque_curve.iter().map(|&(_, t)| t).fold(0.0, f64::max);
     ensure(positive(peak), "the engine must make some torque")?;
+    ensure(
+        engine_tuning.braking_litres.is_none_or(positive)
+            && engine_tuning.litres.is_none_or(positive),
+        "an engine's displacement must be positive",
+    )?;
+    let fuel_intake: &'static dyn Intake = if spec.diesel {
+        &FuelMetered
+    } else {
+        &ThrottledIntake
+    };
     let engine = EngineDef {
         name: engine_tuning
             .name
@@ -355,6 +381,8 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
         redline_rpm,
         idle_rpm: engine_tuning.idle_rpm.unwrap_or(IDLE_SHARE * redline_rpm),
         litres: engine_tuning.litres,
+        braking_litres: engine_tuning.braking_litres,
+        intake: engine_tuning.intake.unwrap_or(fuel_intake),
         voice: engine_tuning.voice.clone(),
         inertia: engine_tuning
             .inertia
@@ -478,13 +506,14 @@ impl Vehicle {
             }),
             None => None,
         };
+        let (friction_base, friction_per_krpm) = engine_braking(engine_def);
         let engine = Engine::new(EngineSpec {
             turbo,
+            intake: engine_def.intake,
             torque_curve: curve.clone(),
             inertia: engine_def.inertia,
-            friction_base: FRICTION_BASE_SHARE * peak,
-            friction_per_krpm: (FRICTION_AT_REDLINE_SHARE - FRICTION_BASE_SHARE) * peak
-                / (redline_rpm / 1000.0),
+            friction_base,
+            friction_per_krpm,
             idle_rpm: engine_def.idle_rpm,
             idle_gain: 2.0,
             idle_max_throttle: 0.45,
@@ -506,6 +535,7 @@ impl Vehicle {
             redline_rpm,
             peak_torque: peak,
             torque_curve: curve,
+            intake: engine_def.intake,
             pattern,
         })?;
         let gear = built.gear;
@@ -553,6 +583,30 @@ impl Vehicle {
     pub fn resistance(&self, speed: f64) -> f64 {
         self.drag * speed * speed.abs()
             + self.rolling * (speed / ROLLING_FULL_SPEED).clamp(-1.0, 1.0)
+    }
+}
+
+/// What the engine holds back with when the throttle is shut: N·m at rest, and N·m more for each
+/// thousand rpm. Its size decides, so a turbo's extra torque does not brake; without one, its
+/// torque is all there is to go by.
+fn engine_braking(engine: &EngineDef) -> (f64, f64) {
+    let krpm = engine.redline_rpm / 1000.0;
+    match engine.braking_litres.or(engine.litres) {
+        Some(litres) => {
+            // A four-stroke: mean pressure times displacement over two turns.
+            let per_bar = 1e5 * litres * 1e-3 / (4.0 * core::f64::consts::PI);
+            (
+                BRAKING_BAR_AT_REST * per_bar,
+                BRAKING_BAR_RISE * per_bar / krpm,
+            )
+        }
+        None => {
+            let peak = engine.peak_torque();
+            (
+                FRICTION_BASE_SHARE * peak,
+                (FRICTION_AT_REDLINE_SHARE - FRICTION_BASE_SHARE) * peak / krpm,
+            )
+        }
     }
 }
 
@@ -696,6 +750,8 @@ mod tests {
             redline_rpm: Some(5200.0),
             idle_rpm: Some(750.0),
             litres: None,
+            braking_litres: None,
+            intake: None,
             voice: None,
             inertia: Some(0.28),
             torque_curve: Some(vec![
@@ -728,6 +784,41 @@ mod tests {
         assert_eq!(vehicle.redline_rpm, 5200.0);
         assert_eq!(vehicle.cylinders, 8);
         assert_eq!(vehicle.engine_name, "Test V8");
+    }
+
+    #[test]
+    fn engine_braking_goes_by_the_size_and_not_by_the_torque() {
+        let braking = |litres: Option<f64>, braking_litres: Option<f64>| {
+            let tuning = tuned(EngineTuning {
+                litres,
+                braking_litres,
+                ..big_v8()
+            });
+            engine_braking(&resolve(&spec(), &tuning).unwrap().engine)
+        };
+        let small = braking(Some(2.0), None);
+        let big = braking(Some(6.0), None);
+        assert!((big.0 / small.0 - 3.0).abs() < 1e-9 && (big.1 / small.1 - 3.0).abs() < 1e-9);
+        // 5 litres at 0.7 bar.
+        assert!((braking(Some(5.0), None).0 - 27.85).abs() < 0.1);
+        assert_eq!(braking(Some(2.0), Some(6.0)), big);
+        // Size unknown: from the 640 N·m peak.
+        assert_eq!(braking(None, None).0, FRICTION_BASE_SHARE * 640.0);
+    }
+
+    #[test]
+    fn the_intake_follows_the_fuel_unless_the_engine_names_one() {
+        let intake = |diesel: bool, named: Option<&'static dyn Intake>| {
+            let spec = VehicleSpec { diesel, ..spec() };
+            let tuning = tuned(EngineTuning {
+                intake: named,
+                ..EngineTuning::default()
+            });
+            resolve(&spec, &tuning).unwrap().engine.intake.id()
+        };
+        assert_eq!(intake(false, None), "throttle");
+        assert_eq!(intake(true, None), "fuel-metered");
+        assert_eq!(intake(false, Some(&FuelMetered)), "fuel-metered");
     }
 
     #[test]

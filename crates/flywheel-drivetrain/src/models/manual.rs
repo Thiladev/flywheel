@@ -132,6 +132,7 @@ mod tests {
                     redline_rpm: 6500.0,
                     peak_torque: 200.0,
                     torque_curve: Curve::constant(150.0),
+                    intake: &crate::ThrottledIntake,
                     pattern,
                 })
                 .unwrap();

@@ -148,6 +148,13 @@ pub trait Coupling: Send {
         false
     }
 
+    /// Whether torque through it winds the driveline up and rings, with the clutch `pedal` and
+    /// the `lockup` where they are. A fluid between the two soaks that up, and nothing held winds
+    /// nothing.
+    fn winds_up(&self, _pedal: f64, _lockup: f64) -> bool {
+        false
+    }
+
     /// The torque the coupling carries from the engine to the gearbox while it is not locked, N·m.
     fn slipping_torque(&self, driveline: &Driveline, pedal: f64, lockup: f64, h: f64) -> f64;
 }
@@ -175,6 +182,10 @@ impl Coupling for Box<dyn Coupling> {
         (**self).always_locked()
     }
 
+    fn winds_up(&self, pedal: f64, lockup: f64) -> bool {
+        (**self).winds_up(pedal, lockup)
+    }
+
     fn slipping_torque(&self, driveline: &Driveline, pedal: f64, lockup: f64, h: f64) -> f64 {
         (**self).slipping_torque(driveline, pedal, lockup, h)
     }
@@ -190,6 +201,10 @@ impl Coupling for Clutch {
         self.capacity(pedal)
     }
 
+    fn winds_up(&self, pedal: f64, _lockup: f64) -> bool {
+        self.capacity(pedal) > 0.0
+    }
+
     fn slipping_torque(&self, driveline: &Driveline, pedal: f64, _lockup: f64, h: f64) -> f64 {
         slipping_clutch_torque(driveline, self.capacity(pedal), CLUTCH_SLIP_SPEED, h)
     }
@@ -203,6 +218,10 @@ impl Coupling for TorqueConverter {
 
     fn holding_torque(&self, _pedal: f64, lockup: f64) -> f64 {
         self.lockup_capacity * lockup.clamp(0.0, 1.0)
+    }
+
+    fn winds_up(&self, _pedal: f64, lockup: f64) -> bool {
+        lockup >= 1.0
     }
 
     fn slipping_torque(&self, driveline: &Driveline, _pedal: f64, lockup: f64, h: f64) -> f64 {

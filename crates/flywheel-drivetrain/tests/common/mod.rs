@@ -11,6 +11,8 @@ pub const MASS: f64 = 1300.0;
 pub fn engine_spec() -> EngineSpec {
     EngineSpec {
         turbo: None,
+        // Straight from the pedal, so the scenarios judge the rest on its own.
+        intake: &FuelMetered,
         torque_curve: Curve::new([
             (800.0, 100.0),
             (1000.0, 120.0),
@@ -131,6 +133,8 @@ pub fn auto_car_shifting(lockup: bool, shift_time: f64, shift_throttle: f64) -> 
                 upshift_rpm: (2200.0, 6200.0),
                 downshift_rpm: (1000.0, 3000.0),
                 engine_torque: engine_spec().torque_curve,
+                intake: engine_spec().intake,
+                redline_rpm: engine_spec().limiter_rpm,
                 upshift_load_margin: 1.25,
                 pedal_exponent: 1.0,
                 min_shift_interval: 0.7,

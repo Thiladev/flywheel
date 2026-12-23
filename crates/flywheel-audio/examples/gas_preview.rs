@@ -48,6 +48,7 @@ fn main() -> io::Result<()> {
         let running = |rpm: f64, load: f64, gear: u8| EngineState {
             rpm,
             load,
+            boost: 0.0,
             running: true,
             limiter: false,
             starter: false,

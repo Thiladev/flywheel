@@ -16,6 +16,7 @@ fn state(rpm: f64, load: f64) -> EngineState {
     EngineState {
         rpm,
         load,
+        boost: 0.0,
         running: true,
         limiter: false,
         starter: false,
@@ -136,6 +137,42 @@ fn the_turbo_spools_and_the_blower_follows_the_throttle() {
         }
         assert!(core.boost > 0.2e5, "{id}: {}", core.boost);
     }
+}
+
+#[test]
+fn a_turbo_the_game_models_makes_the_game_s_boost_and_vents_it_on_a_lift() {
+    let spec = GasPreset::by_id("turbo-straight-six")
+        .unwrap()
+        .fitted(EngineFacts {
+            cylinders: 6,
+            litres: None,
+            idle_rpm: 800.0,
+            redline_rpm: 7000.0,
+            turbo: true,
+        });
+    let full = spec.boost_bar * 1e5;
+    let mut core = GasCore::new(spec);
+    let run = |core: &mut GasCore, pedal, boost, seconds: f64| {
+        core.pedal_target = pedal;
+        core.given_boost = boost;
+        for _ in 0..(seconds * super::SR) as usize {
+            core.step();
+        }
+    };
+    core.ignition = true;
+    core.omega = 500.0;
+    // Flat out with no boost from the game, there is none, whatever the exhaust does.
+    run(&mut core, 1.0, 0.0, 1.0);
+    assert!(core.boost < 0.01 * full, "{}", core.boost);
+    run(&mut core, 1.0, 0.8, 0.5);
+    assert!(
+        (core.boost / full - 0.8).abs() < 0.02,
+        "{}",
+        core.boost / full
+    );
+    // The game vents at once; the shaft is still turning when the valve opens.
+    run(&mut core, 0.0, 0.0, 0.1);
+    assert!(core.relief_time > 0.0 && core.relief_strength > 0.5);
 }
 
 #[test]

@@ -35,6 +35,23 @@ to reach it: the top gear's redline speed is the limit, so a fast car needs a ta
 archetype has a real-world figure, and the vehicles with a notable one (supercars, police cars,
 trucks that are speed-limited, the rotaries) their own.
 
+## Engine braking and the pedal
+
+With the throttle shut, an engine that has `litres` holds back with a mean pressure on its pistons
+of 0.7 bar at rest rising by 1.5 bar to the redline, so its size decides and a turbo's extra torque
+does not brake. Where it should brake as another size, `braking_litres` says which: the rotaries
+brake as 2.6 litres. An engine without `litres` (the stock ones) holds back with a share of its
+peak torque instead, 7 % at rest and 25 % at the redline.
+
+`intake` is how the pedal becomes torque:
+
+- `throttle` (petrol): a throttle plate. A small pedal is most of the torque at low revs and much
+  less of it near the redline, and the manifold takes two crankshaft turns to fill (0.02 to 0.15 s).
+- `fuel-metered` (diesel): the torque follows the pedal straight and at once.
+
+Without it, a diesel vehicle gets `fuel-metered` and any other `throttle`; the shipped diesel
+engines name theirs, so that they keep it in any vehicle.
+
 ## Turbos
 
 An engine can have an `[engine.turbo]` table. Its `torque_curve` is then the torque at **full
@@ -52,10 +69,12 @@ neutral, or one cut off by the clutch during a shift, has none, so the boost fal
 pedal down. The two loads where boost starts and is full are `boost_load` (default `[0.1, 0.5]`):
 a small turbo reaches full boost at a low load, a big one needs the engine pushed harder. It then follows the target with those delays: floored at 2500 rpm in a high gear
 there is little to start with, and the torque arrives as the revs climb. The level is in the
-drivetrain's output (`boost`) and in the log line, but the engine sound spools its own turbo and does not read it.
+drivetrain's output (`boost`) and in the log line, and the engine sound follows it.
 
-Three engines have one so far: the Subari 2.0 (a moderate lag), the Nissen RB26 (twin turbos,
-quick) and the Ferrero 2.9 (big turbos, a long lag and then all at once).
+Seven engines have one: the Subari 2.0 (a moderate lag), the Nissen RB26 (twin turbos, quick), the
+Ferrero 2.9 (big turbos, a long lag and then all at once), the twin-turbo rotary, and the three
+truck diesels (they come on low; the bigger the engine, the slower). A diesel has no blow-off
+valve to vent through, so its `vent_time` is as long as its release.
 
 ## Files
 

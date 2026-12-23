@@ -11,6 +11,9 @@
 //! redline_rpm = 5200
 //! idle_rpm = 750
 //! inertia = 0.28                   # kg·m²
+//! litres = 7.5                     # optional: sets the engine braking (else the peak torque does)
+//! braking_litres = 7.5             # optional: the size it brakes as, where not `litres`
+//! intake = "throttle"              # or "fuel-metered" (diesel); default: by the vehicle's fuel
 //! torque_curve = [[1000, 420], [3200, 640], [5200, 470]]     # rpm, N·m
 //! [engine.turbo]                   # optional: the curve above is then the torque at full boost
 //! unboosted_curve = [[1000, 300], [3200, 380], [5200, 330]]  # rpm, N·m with no boost
@@ -52,7 +55,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::power::DEFAULT_BOOST_LOAD;
+use crate::power::{DEFAULT_BOOST_LOAD, FuelMetered, Intake, ThrottledIntake};
 use crate::vehicle::{EngineTuning, GearboxTuning, Tuning, TurboDef};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -81,6 +84,22 @@ impl TurboEntry {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum IntakeEntry {
+    Throttle,
+    FuelMetered,
+}
+
+impl From<IntakeEntry> for &'static dyn Intake {
+    fn from(entry: IntakeEntry) -> Self {
+        match entry {
+            IntakeEntry::Throttle => &ThrottledIntake,
+            IntakeEntry::FuelMetered => &FuelMetered,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EngineEntry {
@@ -90,6 +109,8 @@ struct EngineEntry {
     redline_rpm: Option<f64>,
     idle_rpm: Option<f64>,
     litres: Option<f64>,
+    braking_litres: Option<f64>,
+    intake: Option<IntakeEntry>,
     voice: Option<String>,
     inertia: Option<f64>,
     torque_curve: Option<Vec<(f64, f64)>>,
@@ -104,6 +125,8 @@ impl EngineEntry {
             redline_rpm: self.redline_rpm,
             idle_rpm: self.idle_rpm,
             litres: self.litres,
+            braking_litres: self.braking_litres,
+            intake: self.intake.map(Into::into),
             voice: self.voice.clone(),
             inertia: self.inertia,
             torque_curve: self.torque_curve.clone(),

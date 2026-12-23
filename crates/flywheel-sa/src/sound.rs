@@ -257,6 +257,7 @@ fn state_of(voice: &Voice, fresh: bool) -> EngineState {
     EngineState {
         rpm: voice.rpm,
         load: voice.load,
+        boost: voice.boost,
         running: voice.running,
         limiter: voice.limiter,
         starter: voice.starter,

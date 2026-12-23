@@ -247,9 +247,11 @@ fn the_clutch_slips_when_speeds_differ_and_locks_once_they_match() {
     select(&mut drivetrain, &mut car, Gear::Forward(1));
 
     // Bite point with the car at rest: the clutch slips and carries torque.
-    let output = car.frame(
+    // The torque takes a moment to wind the driveline up.
+    let output = run(
         &mut drivetrain,
-        FRAME,
+        &mut car,
+        0.1,
         Input {
             throttle: 0.6,
             clutch: 0.5,
@@ -326,9 +328,38 @@ fn engine_braking_grows_with_engine_speed() {
 }
 
 #[test]
+fn a_dumped_clutch_jolts_and_the_driveline_rings() {
+    let (mut drivetrain, mut car) = manual_car();
+    select(&mut drivetrain, &mut car, Gear::Forward(1));
+    let revving = Input {
+        throttle: 0.5,
+        clutch: 1.0,
+        ..Input::default()
+    };
+    run(&mut drivetrain, &mut car, 1.0, revving);
+
+    let torque: Vec<f64> = (0..30)
+        .map(|_| {
+            let dumped = Input {
+                throttle: 1.0,
+                ..Input::default()
+            };
+            car.frame(&mut drivetrain, FRAME, dumped).wheel_torque
+        })
+        .collect();
+    // It swings: up, well down again, and up.
+    let turns = torque
+        .windows(3)
+        .filter(|w| (w[1] - w[0]) * (w[2] - w[1]) < 0.0)
+        .count();
+    assert!(turns >= 2, "{torque:?}");
+}
+
+#[test]
 fn reverse_sends_negative_torque_and_backs_the_car_up() {
     let (mut drivetrain, mut car) = manual_car();
     select(&mut drivetrain, &mut car, Gear::Reverse);
+    let mut pushed = 0.0;
     for frame in 0..300 {
         let time = f64::from(frame) * FRAME;
         let output = car.frame(
@@ -340,13 +371,16 @@ fn reverse_sends_negative_torque_and_backs_the_car_up() {
                 ..Input::default()
             },
         );
+        // Backwards, but for the shunt as the clutch grips and the driveline swings back.
         assert!(
-            output.wheel_torque <= 0.0,
+            output.wheel_torque < 300.0,
             "torque {} at {time:.2} s",
             output.wheel_torque
         );
+        pushed += output.wheel_torque;
         assert_eq!(output.gear, Gear::Reverse);
     }
+    assert!(pushed / 300.0 < -400.0, "mean torque {}", pushed / 300.0);
     assert!(car.speed < -2.0, "speed {}", car.speed);
 }
 

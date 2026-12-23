@@ -6,6 +6,7 @@ use crate::differential::DriveLayout;
 use crate::error::{ConfigError, ensure, positive};
 use crate::gearbox::{Gear, Gearbox, GearboxInput, ShiftOutcome, ShiftRequest};
 use crate::power::{PowerInput, PowerSource};
+use crate::shaft::Shaft;
 use crate::units::rad_s_to_rpm;
 
 /// The longest internal step, seconds (1 kHz). A game frame is cut into steps no longer than this,
@@ -60,6 +61,10 @@ pub struct Output {
     pub limiter_active: bool,
     /// The turbo's boost, 0 (none, or no turbo) to 1 (full).
     pub boost: f64,
+    /// The throttle the engine was given, 0 to 1: the pedal, less what the gearbox takes off
+    /// through a shift. Without what the idle controller adds, and the limiter's cut is
+    /// `limiter_active`.
+    pub throttle: f64,
     /// The gear the box is in. Neutral during a shift.
     pub gear: Gear,
     /// The gear being shifted into, or the current gear.
@@ -112,6 +117,10 @@ pub struct Drivetrain {
     last_external: f64,
     /// The share of the engine's torque that the last sub-step passed on to the driveline.
     load: f64,
+    /// The throttle the last sub-step gave the engine.
+    throttle: f64,
+    /// Between the gearbox and the wheels.
+    shaft: Shaft,
 }
 
 impl Drivetrain {
@@ -152,6 +161,8 @@ impl Drivetrain {
             last_dt: 0.0,
             last_external: 0.0,
             load: 0.0,
+            throttle: 0.0,
+            shaft: Shaft::default(),
         })
     }
 
@@ -250,6 +261,7 @@ impl Drivetrain {
             engine_running: self.power.running(),
             limiter_active: self.power.limiter_active(),
             boost: self.power.boost(),
+            throttle: self.throttle,
             gear: self.gearbox.gear(),
             target_gear: self.gearbox.target(),
             range_limit: self.gearbox.range_limit(),
@@ -291,9 +303,10 @@ impl Drivetrain {
 
         let vehicle = self.vehicle_inertia;
         let external = input.external_wheel_torque;
+        self.throttle = input.throttle.min(self.gearbox.throttle_limit());
         let engine_torque = self.power.torque(
             &PowerInput {
-                throttle: input.throttle.min(self.gearbox.throttle_limit()),
+                throttle: self.throttle,
                 starter: input.starter,
                 load: self.load,
             },
@@ -312,6 +325,7 @@ impl Drivetrain {
             // Neutral, or in the middle of a shift: the engine is free and the gearbox carries nothing.
             self.locked = false;
             wheel_torque = 0.0;
+            self.shaft.relax();
             self.load = 0.0;
             new_engine_speed = engine_speed + h * engine_torque / inertia;
             new_wheel_speed = wheel_speed + h * external / vehicle;
@@ -380,10 +394,19 @@ impl Drivetrain {
             }
         }
 
+        // The engine and the wheels are moved as if joined stiffly; what the wheels are given
+        // comes through the springy shaft, and adds up to the same push.
+        let delivered = if ratio == 0.0 {
+            wheel_torque
+        } else if self.coupling.winds_up(input.clutch, self.gearbox.lockup()) {
+            self.shaft.carry(wheel_torque, ratio, h)
+        } else {
+            self.shaft.pass(wheel_torque)
+        };
         self.power.set_speed(new_engine_speed);
         self.wheel_speed = new_wheel_speed;
         self.power.settle(h);
-        (wheel_torque, outcome)
+        (delivered, outcome)
     }
 }
 

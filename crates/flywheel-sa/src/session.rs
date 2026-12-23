@@ -75,6 +75,8 @@ pub struct Sound {
 pub struct Voice {
     pub rpm: f64,
     pub load: f64,
+    /// The turbo's boost as the drivetrain has it, 0 to 1.
+    pub boost: f64,
     pub running: bool,
     pub limiter: bool,
     pub cylinders: u32,
@@ -182,15 +184,10 @@ impl Session {
     /// The engine's state for the sound. `None` before the first frame.
     pub fn voice(&self) -> Option<Voice> {
         let output = self.last.as_ref()?;
-        // The foot comes off the gas while the box is between gears.
-        let shifting = output.gear == Gear::Neutral && output.target_gear != Gear::Neutral;
         Some(Voice {
             rpm: output.engine_rpm(),
-            load: if shifting {
-                0.0
-            } else {
-                self.pedals.throttle()
-            },
+            load: output.throttle,
+            boost: output.boost,
             running: output.engine_running,
             limiter: output.limiter_active,
             cylinders: self.setup.cylinders,
@@ -697,6 +694,20 @@ mod tests {
             }
             time
         }
+    }
+
+    #[test]
+    fn the_sound_hears_the_throttle_the_box_takes_off_an_upshift() {
+        let mut world = World::automatic(&broadway(), VehicleClass::Car, 0.0);
+        world.gas = 1.0;
+        world.run(1.0);
+        let mut least: f64 = 1.0;
+        for _ in 0..(10.0 / DT) as usize {
+            world.frame();
+            least = least.min(world.session.voice().unwrap().load);
+        }
+        assert!(world.session.output().target_gear != Gear::Forward(1));
+        assert!(least < 0.5, "{least}");
     }
 
     #[test]

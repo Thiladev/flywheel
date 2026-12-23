@@ -28,6 +28,7 @@ mod engine_bay_mic;
 mod exhaust;
 mod extra;
 mod flutter_valve;
+mod following_turbo;
 mod four_stroke;
 mod gas_core;
 mod gas_engine;

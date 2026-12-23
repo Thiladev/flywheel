@@ -3,6 +3,7 @@
 
 use super::selector::Selector;
 use super::{Gear, GearRatios, Gearbox, GearboxInput, ShiftOutcome, ShiftRequest};
+use crate::Intake;
 use crate::curve::Curve;
 use crate::error::{ConfigError, ensure, positive};
 use crate::units::rad_s_to_rpm;
@@ -37,6 +38,10 @@ pub struct HydraulicAutomaticSpec {
     /// The engine's full-throttle torque against RPM, N·m. What the load check judges against
     /// (scaled by the pedal).
     pub engine_torque: Curve,
+    /// How that engine's pedal becomes torque.
+    pub intake: &'static dyn Intake,
+    /// The speed the intake counts the engine's share of, rpm.
+    pub redline_rpm: f64,
     /// How much torque a gear must have in hand, relative to the road load, before the box shifts
     /// up into it (at least 1). With 1.25 the engine in the higher gear must make 25 % more than
     /// is needed to hold speed. The box shifts down when the current gear falls below 1.0, and the
@@ -404,9 +409,9 @@ impl Gearbox for HydraulicAutomaticGearbox {
         let rpm = rad_s_to_rpm(ratio * input.wheel_speed.abs());
         let rpm_in = |other: u8| rpm * ratios.total(Gear::Forward(other)) / ratio;
         // What the engine puts on the wheels in gear `other` with the shaft at `rpm` and the pedal
-        // where it is now. The pedal scales the full-throttle torque: at 70 % it makes about 70 %.
+        // where it is now.
         let delivered = |other: u8, rpm: f64| {
-            pedal
+            self.spec.intake.fill(pedal, rpm / self.spec.redline_rpm)
                 * self.spec.engine_torque.eval(rpm)
                 * ratios.total(Gear::Forward(other))
                 * ratios.efficiency()
@@ -445,6 +450,7 @@ impl Gearbox for HydraulicAutomaticGearbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FuelMetered;
     use crate::gearbox::HPatternGearbox;
     use crate::gearbox::testing::{input, ratios};
 
@@ -538,6 +544,8 @@ mod tests {
                     upshift_rpm: (2000.0, 6000.0),
                     downshift_rpm: (900.0, 2500.0),
                     pedal_exponent: exponent,
+                    intake: &FuelMetered,
+                    redline_rpm: 6500.0,
                     engine_torque: Curve::constant(150.0),
                     upshift_load_margin: 1.0,
                     min_shift_interval: 0.0,
@@ -572,6 +580,8 @@ mod tests {
             upshift_rpm: (2200.0, 6000.0),
             downshift_rpm: (1000.0, 3000.0),
             pedal_exponent,
+            intake: &FuelMetered,
+            redline_rpm: 6500.0,
             engine_torque: Curve::constant(150.0),
             upshift_load_margin: 1.25,
             min_shift_interval: 0.5,
@@ -612,6 +622,8 @@ mod tests {
             HydraulicAutomaticSpec {
                 upshift_rpm: (2200.0, 6000.0),
                 downshift_rpm: (1000.0, 3000.0),
+                intake: &FuelMetered,
+                redline_rpm: 6500.0,
                 engine_torque: Curve::new([
                     (0.0, 100.0),
                     (2000.0, 150.0),
@@ -667,6 +679,8 @@ mod tests {
         let mut spec = HydraulicAutomaticSpec {
             upshift_rpm: (2200.0, 6000.0),
             downshift_rpm: (1000.0, 3000.0),
+            intake: &FuelMetered,
+            redline_rpm: 6500.0,
             engine_torque: Curve::constant(150.0),
             upshift_load_margin: 1.25,
             pedal_exponent: 1.0,
@@ -775,6 +789,8 @@ mod tests {
                 HydraulicAutomaticSpec {
                     upshift_rpm: (2200.0, 6000.0),
                     downshift_rpm: (1000.0, 3000.0),
+                    intake: &FuelMetered,
+                    redline_rpm: 6500.0,
                     engine_torque: Curve::constant(150.0),
                     upshift_load_margin: 1.25,
                     pedal_exponent: 1.0,
@@ -945,6 +961,8 @@ mod tests {
         let good = HydraulicAutomaticSpec {
             upshift_rpm: (2200.0, 6000.0),
             downshift_rpm: (1000.0, 3000.0),
+            intake: &FuelMetered,
+            redline_rpm: 6500.0,
             engine_torque: Curve::constant(150.0),
             upshift_load_margin: 1.25,
             pedal_exponent: 1.0,

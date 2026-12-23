@@ -2,9 +2,15 @@
 
 mod combustion;
 mod electric;
+mod fuel_metered;
+mod intake;
+mod throttled_intake;
 
 pub use combustion::{DEFAULT_BOOST_LOAD, Engine, EngineSpec, Turbo};
 pub use electric::{ElectricMotor, MotorSpec};
+pub use fuel_metered::FuelMetered;
+pub use intake::Intake;
+pub use throttled_intake::ThrottledIntake;
 
 /// What the driver asks of a power source for one sub-step.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
