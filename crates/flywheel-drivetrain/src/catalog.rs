@@ -12,17 +12,15 @@
 //! idle_rpm = 750
 //! inertia = 0.28                   # kg·m²
 //! litres = 7.5                     # optional: sets the engine braking (else the peak torque does)
-//! braking_litres = 7.5             # optional: the size it brakes as, where not `litres`
+//! breathing_litres = 7.5             # optional: the size it brakes as, where not `litres`
 //! intake = "throttle"              # or "fuel-metered" (diesel); default: by the vehicle's fuel
 //! torque_curve = [[1000, 420], [3200, 640], [5200, 470]]     # rpm, N·m
 //! [engine.turbo]                   # optional: the curve above is then the torque at full boost
 //! unboosted_curve = [[1000, 300], [3200, 380], [5200, 330]]  # rpm, N·m with no boost
-//! boost_rpm = [2200, 3600]         # boost starts to build here and is full here
-//! spool_time = 0.8                 # s, time constant of boost building (at full-boost rpm)
-//! release_time = 0.5               # s, falling with the throttle still open
-//! vent_time = 0.12                 # s, falling with the throttle closed (default: release / 4)
-//! boost_load = [0.1, 0.5]          # engine load where boost starts and is full (default as shown)
-//! boost_bar = 0.9                  # what the gauge reads at full boost (default: from the curves)
+//! boost_bar = 0.9                  # pressure at full boost (default: from the two curves)
+//! wheel_mm = 50                    # compressor wheel: bigger is laggier and flows more
+//! turbine_flow = 0.12              # kg/s; smaller spools at lower revs
+//! count = 1                        # turbos sharing the engine (2 for twin turbos)
 //!
 //! [[archetype]]                    # what a kind of vehicle starts from
 //! id = "muscle"
@@ -56,34 +54,28 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::power::{DEFAULT_BOOST_LOAD, FuelMetered, Intake, ThrottledIntake};
+use crate::power::{FuelMetered, Intake, ThrottledIntake};
 use crate::vehicle::{EngineTuning, GearboxTuning, Tuning, TurboDef};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TurboEntry {
     unboosted_curve: Vec<(f64, f64)>,
-    boost_rpm: (f64, f64),
-    spool_time: f64,
-    release_time: f64,
-    /// Defaults to a quarter of the release time.
-    vent_time: Option<f64>,
-    /// The engine loads where boost starts and where it is full; defaults to [0.1, 0.5].
-    boost_load: Option<(f64, f64)>,
-    /// Pressure at full boost, bar, for a gauge; defaults to what the curves imply.
     boost_bar: Option<f64>,
+    wheel_mm: Option<f64>,
+    turbine_flow: Option<f64>,
+    /// Defaults to one.
+    count: Option<u32>,
 }
 
 impl TurboEntry {
     fn def(&self) -> TurboDef {
         TurboDef {
             unboosted_curve: self.unboosted_curve.clone(),
-            boost_rpm: self.boost_rpm,
-            spool_time: self.spool_time,
-            release_time: self.release_time,
-            vent_time: self.vent_time.unwrap_or(0.25 * self.release_time),
-            boost_load: self.boost_load.unwrap_or(DEFAULT_BOOST_LOAD),
             boost_bar: self.boost_bar,
+            wheel_mm: self.wheel_mm,
+            turbine_flow: self.turbine_flow,
+            count: self.count.unwrap_or(1),
         }
     }
 }
@@ -113,7 +105,7 @@ struct EngineEntry {
     redline_rpm: Option<f64>,
     idle_rpm: Option<f64>,
     litres: Option<f64>,
-    braking_litres: Option<f64>,
+    breathing_litres: Option<f64>,
     intake: Option<IntakeEntry>,
     voice: Option<String>,
     inertia: Option<f64>,
@@ -129,7 +121,7 @@ impl EngineEntry {
             redline_rpm: self.redline_rpm,
             idle_rpm: self.idle_rpm,
             litres: self.litres,
-            braking_litres: self.braking_litres,
+            breathing_litres: self.breathing_litres,
             intake: self.intake.map(Into::into),
             voice: self.voice.clone(),
             inertia: self.inertia,
@@ -603,9 +595,8 @@ mod tests {
             torque_curve = [[1000, 300], [5000, 400]]
             [engine.turbo]
             unboosted_curve = [[1000, 200], [5000, 250]]
-            boost_rpm = [2000, 3500]
-            spool_time = 0.8
-            release_time = 0.4
+            wheel_mm = 45
+            count = 2
             [[vehicle]]
             model = 9
             engine = "t"
@@ -613,36 +604,12 @@ mod tests {
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         let turbo = catalog.tuning_for(9).unwrap().engine.turbo.unwrap();
-        assert_eq!(turbo.boost_rpm, (2000.0, 3500.0));
         assert_eq!(
             turbo.unboosted_curve,
             vec![(1000.0, 200.0), (5000.0, 250.0)]
         );
-        assert!((turbo.vent_time - 0.1).abs() < 1e-12);
-        assert_eq!(turbo.boost_load, DEFAULT_BOOST_LOAD);
-    }
-
-    #[test]
-    fn a_turbo_can_say_at_what_load_it_builds_boost() {
-        let (catalog, warnings) = load(
-            r#"
-            [[engine]]
-            id = "t"
-            torque_curve = [[1000, 300], [5000, 400]]
-            [engine.turbo]
-            unboosted_curve = [[1000, 200], [5000, 250]]
-            boost_rpm = [2000, 3500]
-            spool_time = 0.8
-            release_time = 0.4
-            boost_load = [0.3, 0.9]
-            [[vehicle]]
-            model = 9
-            engine = "t"
-        "#,
-        );
-        assert!(warnings.is_empty(), "{warnings:?}");
-        let turbo = catalog.tuning_for(9).unwrap().engine.turbo.unwrap();
-        assert_eq!(turbo.boost_load, (0.3, 0.9));
+        assert_eq!((turbo.wheel_mm, turbo.count), (Some(45.0), 2));
+        assert_eq!((turbo.boost_bar, turbo.turbine_flow), (None, None));
     }
 
     #[test]
@@ -652,7 +619,7 @@ mod tests {
             [[engine]]
             id = "t"
             [engine.turbo]
-            boost_rpm = [2000, 3500]
+            wheel_mm = 45
         "#,
         );
         assert_eq!(warnings.len(), 1, "{warnings:?}");

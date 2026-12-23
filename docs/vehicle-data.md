@@ -39,8 +39,8 @@ trucks that are speed-limited, the rotaries) their own.
 
 With the throttle shut, an engine that has `litres` holds back with a mean pressure on its pistons
 of 0.7 bar at rest rising by 1.5 bar to the redline, so its size decides and a turbo's extra torque
-does not brake. Where it should brake as another size, `braking_litres` says which: the rotaries
-brake as 2.6 litres. An engine without `litres` (the stock ones) holds back with a share of its
+does not brake. Where an engine breathes as another size, `breathing_litres` says which (a turbo
+goes by it too): the rotaries count as 2.6 litres. An engine without `litres` (the stock ones) holds back with a share of its
 peak torque instead, 7 % at rest and 25 % at the redline.
 
 `intake` is how the pedal becomes torque:
@@ -55,32 +55,38 @@ engines name theirs, so that they keep it in any vehicle.
 ## Turbos
 
 An engine can have an `[engine.turbo]` table. Its `torque_curve` is then the torque at **full
-boost**, and the table gives the curve with none (`unboosted_curve`), the engine speeds where boost
-starts to build and where it is full (`boost_rpm`), and three time constants: `spool_time` for
-boost building (at the full-boost speed; up to three times slower below it, because there is less
-exhaust flow), `release_time` for it falling with the throttle open, and `vent_time` for it falling
-with the throttle closed (the blow-off valve).
+boost**, the table gives the curve with none (`unboosted_curve`), and the pressure the turbo has
+built blends the two. The turbo itself is worked out from its size:
 
-Boost is a level from 0 to 1 that blends the two curves. Its target is the throttle times a smooth
-rise with engine speed times a smooth rise with engine load, so a part throttle gives less boost,
-the engine has to be turning for the boost to come, and it has to be pushing something. Load is the
-share of the engine's torque that the clutch passes to the wheels: a free-revving engine in
-neutral, or one cut off by the clutch during a shift, has none, so the boost falls even with the
-pedal down. The two loads where boost starts and is full are `boost_load` (default `[0.1, 0.5]`):
-a small turbo reaches full boost at a low load, a big one needs the engine pushed harder. It then follows the target with those delays: floored at 2500 rpm in a high gear
-there is little to start with, and the torque arrives as the revs climb. The level is in the
-drivetrain's output (`boost`) and in the log line, and the engine sound follows it.
+| Key | What it is | Without it |
+|---|---|---|
+| `boost_bar` | the pressure at which the wastegate opens, bar | what the two curves imply: how much more torque the peak makes with boost |
+| `wheel_mm` | the compressor wheel's diameter, mm: a bigger one is heavier, so slower to spin up, and flows more | 32 × (litres per turbo)^0.33 |
+| `turbine_flow` | the turbine's size, kg/s of exhaust that doubles the pressure ahead of it: a smaller one comes in at lower revs | 0.07 per litre behind it for petrol, 0.015 for a diesel |
+| `count` | how many turbos share the engine | 1 |
 
-The HUD shows it on a gauge, in bar: the level times the pressure at full boost, which is
-`boost_bar`. Every shipped turbo engine gives one: the petrol ones from the figures usually quoted
-for the engines they follow (Subari 0.9, Nissen RB26 0.9, Ferrero 2.9 1.1, twin-turbo rotary 0.7),
-the truck diesels from estimates (1.5, 1.8, 2.5). Without it, the gauge reads how much more torque
-the boosted curve makes at its peak than the unboosted one, which is only a rough stand-in.
+The shaft speeds up on what the turbine takes from the exhaust and slows on what the compressor
+puts into the air and what the bearings lose. So the lag, the revs the boost comes in at, how much
+a part throttle makes and how it falls on a lift-off are results, not numbers in the data:
 
-Seven engines have one: the Subari 2.0 (a moderate lag), the Nissen RB26 (twin turbos, quick), the
-Ferrero 2.9 (big turbos, a long lag and then all at once), the twin-turbo rotary, and the three
-truck diesels (they come on low; the bigger the engine, the slower). A diesel has no blow-off
-valve to vent through, so its `vent_time` is as long as its release.
+- The exhaust carries more the faster the engine turns and the more it breathes, so there is little
+  boost at low revs or on a small opening.
+- An engine that drives nothing (neutral, the clutch down) sends the turbine 15 % as much, so a
+  free rev makes little boost.
+- Lifting off a petrol engine lets the pressure out through the blow-off valve while the shaft
+  keeps turning, so it is back quickly after a shift. A diesel has no throttle plate: its pressure
+  falls with the shaft, which the compressor soon slows.
+
+The drivetrain's output has the boost (0 to 1), and the shaft speed in rpm (`turbo_rpm`, in the log
+line) and as a share of the speed for full boost (the engine sound's whistle follows that one). The
+HUD's gauge reads the pressure in bar.
+
+Seven engines have a turbo. The petrol ones' `boost_bar` is the figure usually quoted for the engine
+they follow (Subari 0.9, Nissen RB26 0.9, Ferrero 2.9 1.1, twin-turbo rotary 0.7); the truck
+diesels' are estimates (1.5, 1.8, 2.5). Every wheel and turbine size was chosen to reproduce the lag
+the engines had before the turbo was worked out this way; they are near real sizes, but none is a
+real part's. The rotary's and the Ferrero's pairs run side by side: a sequential pair, which brings
+the second turbo in later, is not modelled.
 
 ## Files
 

@@ -1,4 +1,5 @@
-use super::{Intake, PowerInput, PowerSource};
+use super::turbo::Turbocharger;
+use super::{Intake, PowerInput, PowerSource, Turbo};
 use crate::curve::Curve;
 use crate::error::{ConfigError, ensure, positive};
 use crate::units::{rad_s_to_rpm, rpm_to_rad_s};
@@ -6,42 +7,6 @@ use crate::units::{rad_s_to_rpm, rpm_to_rad_s};
 /// Below this shaft speed (rad/s, about 50 rpm) friction fades out, so a stopped engine does not
 /// get pushed backwards by it.
 const FRICTION_FADE_SPEED: f64 = 5.0;
-
-/// A turbocharger. With one, the engine's `torque_curve` is what it makes at full boost, and
-/// `unboosted` is what it makes with none.
-///
-/// The turbine is driven by the exhaust, so the boost it can reach grows with engine speed and with
-/// throttle, and it takes time to get there (the lag) and to go (a blow-off valve vents it fast
-/// when the throttle closes). Boost is a level from 0 to 1 that blends the two curves.
-#[derive(Debug, Clone)]
-pub struct Turbo {
-    /// Full-throttle torque with no boost, N·m, against RPM.
-    pub unboosted: Curve,
-    /// The boost the turbo can reach at full throttle grows from nothing at the first speed to
-    /// full at the second, RPM.
-    pub boost_rpm: (f64, f64),
-    /// Time constant of boost building up, seconds, at the speed of full boost. Slower below it
-    /// (less exhaust flow), up to three times as slow.
-    pub spool_time: f64,
-    /// Time constant of boost falling when the throttle is still open, seconds.
-    pub release_time: f64,
-    /// Time constant of boost falling when the throttle is closed (the blow-off valve), seconds.
-    pub vent_time: f64,
-    /// The engine loads, as shares of its torque passed to the driveline (0 to 1), below which
-    /// the turbo builds no boost (the engine is free) and above which it builds all it can:
-    /// between them the share rises smoothly. A small turbo reaches full boost at a low load; a
-    /// big one needs the engine pushed harder. [`DEFAULT_BOOST_LOAD`] when the data says nothing.
-    pub boost_load: (f64, f64),
-}
-
-/// The default [`Turbo::boost_load`]: no boost under 10 % load, all of it from 50 %.
-pub const DEFAULT_BOOST_LOAD: (f64, f64) = (0.1, 0.5);
-/// The throttle below which the blow-off valve is open.
-const VENT_THROTTLE: f64 = 0.1;
-/// How much slower the turbo spools at low engine speed, at most.
-const MAX_LAG_FACTOR: f64 = 3.0;
-/// How much faster it spools above the speed of full boost, at most.
-const MIN_LAG_FACTOR: f64 = 0.6;
 
 /// Parameters of a combustion engine. All torques are at the crankshaft.
 #[derive(Debug, Clone)]
@@ -91,6 +56,8 @@ pub struct Engine {
     crank_time: f64,
     /// Turbo boost, 0 (none) to 1 (full).
     boost: f64,
+    /// The turbocharger's shaft and pressure, on an engine that has one.
+    turbocharger: Turbocharger,
     /// Throttle that exactly balances friction at idle speed (the idle controller's feed-forward).
     idle_hold: f64,
     /// How full the engine is with what the driver asks for, 0 to 1: it lags the pedal.
@@ -112,22 +79,7 @@ impl Engine {
             "engine friction must not be negative",
         )?;
         if let Some(turbo) = &spec.turbo {
-            let (start, full) = turbo.boost_rpm;
-            ensure(
-                positive(start) && positive(full) && full > start,
-                "the turbo must reach full boost above the speed it starts at",
-            )?;
-            let (idle, full_load) = turbo.boost_load;
-            ensure(
-                (0.0..1.0).contains(&idle) && full_load > idle && full_load <= 1.0,
-                "the turbo must reach full boost at a higher load than it starts at, within 0 to 1",
-            )?;
-            ensure(
-                positive(turbo.spool_time)
-                    && positive(turbo.release_time)
-                    && positive(turbo.vent_time),
-                "the turbo's times must be positive",
-            )?;
+            turbo.check()?;
         }
         ensure(positive(spec.stall_rpm), "stall speed must be positive")?;
         ensure(
@@ -172,6 +124,7 @@ impl Engine {
             limiter_cut: false,
             crank_time: 0.0,
             boost: 0.0,
+            turbocharger: Turbocharger::default(),
             idle_hold: 0.0,
             filled: 0.0,
         };
@@ -212,29 +165,6 @@ impl Engine {
         }
     }
 
-    /// Moves the boost toward what the exhaust can drive at this speed, throttle and load. An
-    /// engine that is not loaded (in neutral, with the clutch down) runs up through the revs on
-    /// almost no air, so the exhaust has little energy and the boost does not come.
-    fn spool(&mut self, rpm: f64, throttle: f64, load: f64, dt: f64) {
-        let Some(turbo) = &self.spec.turbo else {
-            return;
-        };
-        let (start, full) = turbo.boost_rpm;
-        let flow = ((rpm - start) / (full - start)).clamp(0.0, 1.0);
-        let smooth = |x: f64| x * x * (3.0 - 2.0 * x);
-        let (none, all) = turbo.boost_load;
-        let loaded = ((load - none) / (all - none)).clamp(0.0, 1.0);
-        let target = throttle * smooth(flow) * smooth(loaded);
-        let time = if target > self.boost {
-            turbo.spool_time * (full / rpm.max(1.0)).clamp(MIN_LAG_FACTOR, MAX_LAG_FACTOR)
-        } else if throttle < VENT_THROTTLE {
-            turbo.vent_time
-        } else {
-            turbo.release_time
-        };
-        self.boost += (target - self.boost) * (1.0 - (-dt / time).exp());
-    }
-
     fn fire(&mut self) {
         self.running = true;
         self.crank_time = 0.0;
@@ -271,6 +201,16 @@ impl PowerSource for Engine {
         self.boost
     }
 
+    fn turbo_rpm(&self) -> f64 {
+        let turbo = self.spec.turbo.as_ref();
+        turbo.map_or(0.0, |turbo| self.turbocharger.rpm(turbo))
+    }
+
+    fn turbo_speed(&self) -> f64 {
+        let turbo = self.spec.turbo.as_ref();
+        turbo.map_or(0.0, |turbo| self.turbocharger.speed_share(turbo))
+    }
+
     fn ignite(&mut self) {
         self.running = true;
         self.crank_time = 0.0;
@@ -282,6 +222,7 @@ impl PowerSource for Engine {
 
         if !self.running {
             self.boost = 0.0;
+            self.turbocharger = Turbocharger::default();
             self.filled = 0.0;
             let mut torque = closed;
             if input.starter {
@@ -322,13 +263,15 @@ impl PowerSource for Engine {
         } else {
             self.filled = asked;
         }
-        let throttle = if self.limiter_cut {
-            0.0
-        } else {
-            self.filled.max(idle_throttle)
-        };
+        // The limiter cuts the fuel, not the air.
+        let open_share = self.filled.max(idle_throttle);
+        let throttle = if self.limiter_cut { 0.0 } else { open_share };
 
-        self.spool(rpm, throttle, input.load.clamp(0.0, 1.0), dt);
+        if let Some(turbo) = &self.spec.turbo {
+            let exhaust = self.spec.intake.exhaust(open_share, throttle);
+            self.turbocharger.step(turbo, rpm, exhaust, input.load, dt);
+            self.boost = self.turbocharger.boost(turbo);
+        }
         let open = self.open_torque(rpm, self.boost);
         closed + throttle * (open - closed)
     }
@@ -364,11 +307,11 @@ mod tests {
                     (7000.0, 150.0),
                 ])
                 .unwrap(),
-                boost_rpm: (2000.0, 4000.0),
-                spool_time: 0.8,
-                release_time: 0.5,
-                vent_time: 0.1,
-                boost_load: DEFAULT_BOOST_LOAD,
+                boost_bar: 0.9,
+                wheel: 0.042,
+                turbine: 0.135,
+                count: 1,
+                litres: 2.0,
             }),
             inertia: 0.15,
             friction_base: 15.0,
@@ -421,14 +364,39 @@ mod tests {
         assert_eq!(engine.boost(), 0.0);
     }
 
+    /// The turbo engine with a throttle plate, so that a lift-off blows it off.
+    fn throttled_turbo() -> Engine {
+        let mut spec = spec(true);
+        spec.intake = &ThrottledIntake;
+        let mut engine = Engine::new(spec).unwrap();
+        engine.ignite();
+        engine
+    }
+
+    /// The seconds at full throttle and load until half boost at `rpm`, with `turbo` changed.
+    fn seconds_to_half(rpm: f64, change: impl FnOnce(&mut Turbo)) -> f64 {
+        let mut spec = spec(true);
+        change(spec.turbo.as_mut().unwrap());
+        let mut engine = Engine::new(spec).unwrap();
+        engine.ignite();
+        let mut t = 0.0;
+        while engine.boost() < 0.5 && t < 20.0 {
+            hold(&mut engine, rpm, 1.0, 1.0 / 60.0);
+            t += 1.0 / 60.0;
+        }
+        t
+    }
+
     #[test]
     fn boost_builds_over_time_and_is_full_only_at_speed() {
         let mut engine = running(true);
-        hold(&mut engine, 5000.0, 1.0, 0.2);
-        let early = engine.boost();
-        assert!(early > 0.05 && early < 0.5, "{early}");
+        hold(&mut engine, 4000.0, 1.0, 0.1);
+        assert!(engine.boost() < 0.3, "{}", engine.boost());
         hold(&mut engine, 5000.0, 1.0, 5.0);
         assert!(engine.boost() > 0.99, "{}", engine.boost());
+        let mut slow = running(true);
+        hold(&mut slow, 1500.0, 1.0, 5.0);
+        assert!(slow.boost() < 0.2, "{}", slow.boost());
     }
 
     #[test]
@@ -447,39 +415,60 @@ mod tests {
 
     #[test]
     fn it_spools_slower_at_low_speed() {
-        let seconds_to_half = |rpm: f64| {
-            let mut engine = running(true);
-            let mut t = 0.0;
-            while engine.boost() < 0.5 && t < 20.0 {
-                hold(&mut engine, rpm, 1.0, 1.0 / 60.0);
-                t += 1.0 / 60.0;
-            }
-            t
-        };
-        // Below the start of the boost range it never gets to half.
-        assert!(seconds_to_half(1500.0) >= 20.0);
-        let slow = seconds_to_half(3000.0);
-        let fast = seconds_to_half(6000.0);
+        let slow = seconds_to_half(3000.0, |_| {});
+        let fast = seconds_to_half(6000.0, |_| {});
         assert!(fast < slow, "{fast} s at 6000 rpm, {slow} s at 3000");
+        // Down low the exhaust never gets it halfway.
+        assert!(seconds_to_half(1500.0, |_| {}) >= 20.0);
     }
 
     #[test]
-    fn a_lift_off_vents_the_boost_quicker_than_a_part_throttle_does() {
-        let mut vented = running(true);
-        hold(&mut vented, 5000.0, 1.0, 4.0);
-        hold(&mut vented, 5000.0, 0.0, 0.3);
-        let mut released = running(true);
-        hold(&mut released, 5000.0, 1.0, 4.0);
-        hold(&mut released, 5000.0, 0.15, 0.3);
-        assert!(vented.boost() < 0.1, "{}", vented.boost());
-        assert!(released.boost() > vented.boost());
+    fn a_bigger_turbo_comes_later() {
+        let small = seconds_to_half(4000.0, |_| {});
+        let heavier = seconds_to_half(4000.0, |turbo| turbo.wheel = 0.06);
+        let roomier = seconds_to_half(4000.0, |turbo| turbo.turbine = 0.19);
+        assert!(heavier > 1.5 * small, "{small} then {heavier}");
+        assert!(roomier > 1.5 * small, "{small} then {roomier}");
+    }
+
+    #[test]
+    fn two_small_turbos_come_sooner_than_one_of_the_same_wheel() {
+        let one = seconds_to_half(3500.0, |turbo| turbo.turbine = 0.1);
+        let two = seconds_to_half(3500.0, |turbo| {
+            turbo.turbine = 0.05;
+            turbo.count = 2;
+            turbo.wheel = 0.03;
+        });
+        assert!(two < one, "{two} against {one}");
+    }
+
+    #[test]
+    fn a_lift_off_blows_the_pressure_off_and_the_shaft_keeps_turning() {
+        let mut engine = throttled_turbo();
+        hold(&mut engine, 5000.0, 1.0, 4.0);
+        let spinning = engine.turbo_rpm();
+        hold(&mut engine, 5000.0, 0.0, 0.4);
+        assert!(engine.boost() < 0.1, "{}", engine.boost());
+        assert!(
+            engine.turbo_rpm() > 0.6 * spinning,
+            "{}",
+            engine.turbo_rpm()
+        );
+        // So the pressure is back sooner than it first came.
+        hold(&mut engine, 5000.0, 1.0, 0.2);
+        let again = engine.boost();
+        let mut fresh = throttled_turbo();
+        hold(&mut fresh, 5000.0, 1.0, 0.2);
+        assert!(again > 1.5 * fresh.boost(), "{again} {}", fresh.boost());
     }
 
     #[test]
     fn a_part_throttle_gives_less_boost() {
         let mut engine = running(true);
-        hold(&mut engine, 5000.0, 0.4, 5.0);
-        assert!((0.3..0.5).contains(&engine.boost()), "{}", engine.boost());
+        hold(&mut engine, 4000.0, 0.3, 5.0);
+        let part = engine.boost();
+        hold(&mut engine, 4000.0, 1.0, 5.0);
+        assert!(part < 0.7 * engine.boost(), "{part} {}", engine.boost());
     }
 
     #[test]
@@ -506,69 +495,40 @@ mod tests {
 
     #[test]
     fn a_turbo_that_cannot_work_is_refused() {
-        let mut bad = spec(true);
-        bad.turbo.as_mut().unwrap().boost_rpm = (4000.0, 2000.0);
-        assert!(Engine::new(bad).is_err());
-        let mut bad = spec(true);
-        bad.turbo.as_mut().unwrap().vent_time = 0.0;
-        assert!(Engine::new(bad).is_err());
-        for load in [(0.5, 0.1), (0.3, 0.3), (-0.1, 0.5), (0.1, 1.5)] {
+        let breakages: [fn(&mut Turbo); 5] = [
+            |t| t.boost_bar = 0.0,
+            |t| t.wheel = 0.0,
+            |t| t.turbine = -1.0,
+            |t| t.litres = f64::NAN,
+            |t| t.count = 0,
+        ];
+        for breakage in breakages {
             let mut bad = spec(true);
-            bad.turbo.as_mut().unwrap().boost_load = load;
-            assert!(Engine::new(bad).is_err(), "{load:?}");
+            breakage(bad.turbo.as_mut().unwrap());
+            assert!(Engine::new(bad).is_err());
         }
     }
 
     #[test]
-    fn an_engine_that_is_not_loaded_builds_no_boost() {
-        let mut free = running(true);
-        hold_loaded(&mut free, 5500.0, 1.0, 0.0, 6.0);
-        assert!(free.boost() < 0.01, "{}", free.boost());
-        let mut light = running(true);
-        hold_loaded(&mut light, 5500.0, 1.0, 0.1, 6.0);
-        assert!(light.boost() < 0.01, "{}", light.boost());
-    }
-
-    #[test]
-    fn the_boost_grows_with_the_load() {
+    fn the_boost_grows_with_the_load_and_a_free_engine_makes_little() {
         let boost_at = |load: f64| {
             let mut engine = running(true);
-            hold_loaded(&mut engine, 5500.0, 1.0, load, 6.0);
+            hold_loaded(&mut engine, 4500.0, 1.0, load, 8.0);
             engine.boost()
         };
-        let (low, middle, high) = (boost_at(0.2), boost_at(0.3), boost_at(0.6));
-        assert!(
-            0.0 < low && low < middle && middle < high,
-            "{low} {middle} {high}"
-        );
-        assert!(high > 0.99);
-    }
-
-    #[test]
-    fn a_turbo_that_wants_more_load_builds_less_at_a_given_load() {
-        let boost_with = |boost_load: (f64, f64)| {
-            let mut spec = spec(true);
-            spec.turbo.as_mut().unwrap().boost_load = boost_load;
-            let mut engine = Engine::new(spec).unwrap();
-            engine.ignite();
-            hold_loaded(&mut engine, 5500.0, 1.0, 0.3, 6.0);
-            engine.boost()
-        };
-        let small = boost_with((0.05, 0.25));
-        let default = boost_with(DEFAULT_BOOST_LOAD);
-        let big = boost_with((0.3, 0.9));
-        assert!(small > 0.99, "{small}");
-        assert!(default > 0.0 && default < small, "{default}");
-        assert!(big < 0.01, "{big}");
+        let (free, half, full) = (boost_at(0.0), boost_at(0.4), boost_at(1.0));
+        assert!(free < 0.25, "{free}");
+        assert!(free < half && half < full, "{free} {half} {full}");
+        assert!(full > 0.99, "{full}");
     }
 
     #[test]
     fn a_load_that_goes_away_lets_the_boost_fall() {
         let mut engine = running(true);
-        hold_loaded(&mut engine, 5500.0, 1.0, 1.0, 5.0);
+        hold_loaded(&mut engine, 4000.0, 1.0, 1.0, 5.0);
         assert!(engine.boost() > 0.99);
         // The clutch goes down for a shift with the pedal still held.
-        hold_loaded(&mut engine, 5500.0, 1.0, 0.0, 1.0);
-        assert!(engine.boost() < 0.2, "{}", engine.boost());
+        hold_loaded(&mut engine, 4000.0, 1.0, 0.0, 1.5);
+        assert!(engine.boost() < 0.5, "{}", engine.boost());
     }
 }

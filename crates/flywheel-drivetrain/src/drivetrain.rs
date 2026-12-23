@@ -61,6 +61,10 @@ pub struct Output {
     pub limiter_active: bool,
     /// The turbo's boost, 0 (none, or no turbo) to 1 (full).
     pub boost: f64,
+    /// The turbo's shaft speed, rpm.
+    pub turbo_rpm: f64,
+    /// The same as a share of the speed that makes full boost.
+    pub turbo_speed: f64,
     /// The throttle the engine was given, 0 to 1: the pedal, less what the gearbox takes off
     /// through a shift. Without what the idle controller adds, and the limiter's cut is
     /// `limiter_active`.
@@ -261,6 +265,8 @@ impl Drivetrain {
             engine_running: self.power.running(),
             limiter_active: self.power.limiter_active(),
             boost: self.power.boost(),
+            turbo_rpm: self.power.turbo_rpm(),
+            turbo_speed: self.power.turbo_speed(),
             throttle: self.throttle,
             gear: self.gearbox.gear(),
             target_gear: self.gearbox.target(),

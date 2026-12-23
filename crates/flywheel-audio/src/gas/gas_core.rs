@@ -60,6 +60,8 @@ pub(crate) struct GasCore {
     pub(crate) pedal_target: f64,
     /// The boost the game says its turbo makes, 0 to 1.
     pub(crate) given_boost: f64,
+    /// And how fast its shaft turns, as a share of the speed that makes full boost.
+    pub(crate) given_shaft: f64,
     pub(crate) ignition: bool,
     pub(crate) cranking: bool,
     pub(crate) limiting: bool,
@@ -222,6 +224,7 @@ impl GasCore {
             omega: 0.0,
             pedal_target: 0.0,
             given_boost: 0.0,
+            given_shaft: 0.0,
             ignition: false,
             cranking: false,
             limiting: false,
@@ -381,6 +384,7 @@ impl GasCore {
         t.pedal_target = 1.0;
         t.pedal = 1.0;
         t.given_boost = 1.0;
+        t.given_shaft = 1.0;
         t.warmth = 1.0;
         t.turbo = 1.0;
         t.omega = self.spec.redline * 0.7 * 2.0 * PI / 60.0;

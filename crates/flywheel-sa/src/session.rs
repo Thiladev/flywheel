@@ -77,6 +77,8 @@ pub struct Voice {
     pub load: f64,
     /// The turbo's boost as the drivetrain has it, 0 to 1.
     pub boost: f64,
+    /// Its shaft's speed, as a share of the one that makes full boost.
+    pub shaft: f64,
     pub running: bool,
     pub limiter: bool,
     pub cylinders: u32,
@@ -188,6 +190,7 @@ impl Session {
             rpm: output.engine_rpm(),
             load: output.throttle,
             boost: output.boost,
+            shaft: output.turbo_speed,
             running: output.engine_running,
             limiter: output.limiter_active,
             cylinders: self.setup.cylinders,
@@ -407,7 +410,7 @@ impl Session {
         vec![format!(
             "flywheel rpm={:.0} gear={:?} clutch={:.2} throttle={:.2} speed_kmh={:.1} \
              wheel_torque={:.0} returned={:.5} locked={} running={} gas={:.2} assist={:.2} \
-             game_decel={:.1} air={:.5} boost={:.2} limiter={} slip={:.0}",
+             game_decel={:.1} air={:.5} boost={:.2} turbo_rpm={:.0} limiter={} slip={:.0}",
             output.engine_rpm(),
             output.target_gear,
             self.pedals.clutch(),
@@ -422,6 +425,7 @@ impl Session {
             self.residual,
             self.air_resistance,
             output.boost,
+            output.turbo_rpm,
             output.limiter_active,
             output.slip_speed * 9.549,
         )]

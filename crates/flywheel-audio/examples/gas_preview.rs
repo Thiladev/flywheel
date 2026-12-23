@@ -49,6 +49,7 @@ fn main() -> io::Result<()> {
             rpm,
             load,
             boost: 0.0,
+            shaft: 0.0,
             running: true,
             limiter: false,
             starter: false,

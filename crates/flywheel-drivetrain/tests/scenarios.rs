@@ -1015,12 +1015,13 @@ fn turbo_car_at(gear: Gear, rpm: f64) -> (Drivetrain, Car) {
                 (7000.0, 120.0),
             ])
             .unwrap(),
-            boost_rpm: (2000.0, 3500.0),
-            spool_time: 0.7,
-            release_time: 0.5,
-            vent_time: 0.12,
-            boost_load: flywheel_drivetrain::DEFAULT_BOOST_LOAD,
+            boost_bar: 0.8,
+            wheel: 0.042,
+            turbine: 0.135,
+            count: 1,
+            litres: 2.0,
         }),
+        intake: &ThrottledIntake,
         ..engine_spec()
     };
     let mut drivetrain = Drivetrain::new(
@@ -1053,11 +1054,11 @@ fn full_throttle() -> Input {
 }
 
 #[test]
-fn a_free_engine_revved_in_neutral_makes_no_boost() {
+fn a_free_engine_revved_in_neutral_makes_little_boost() {
     let (mut drivetrain, mut car) = turbo_car_at(Gear::Neutral, 2000.0);
     let output = run(&mut drivetrain, &mut car, 4.0, full_throttle());
     assert!(output.limiter_active || output.engine_rpm() > 6000.0);
-    assert!(output.boost < 0.05, "{}", output.boost);
+    assert!(output.boost < 0.3, "{}", output.boost);
 }
 
 #[test]

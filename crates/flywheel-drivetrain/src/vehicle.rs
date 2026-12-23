@@ -102,27 +102,30 @@ const CRANKING_SHARE: f64 = 0.034;
 const LIMITER_HYSTERESIS_SHARE: f64 = 0.023;
 const INERTIA_PER_TORQUE: f64 = 0.0005;
 const MIN_ENGINE_INERTIA: f64 = 0.02;
+/// An engine of unknown size is taken to make this torque for each litre without boost, N·m.
+const TORQUE_PER_LITRE: f64 = 90.0;
+/// A wheel for one litre behind it, mm, and how it grows with more: by the litres to this power.
+const WHEEL_FOR_A_LITRE: f64 = 32.0;
+const WHEEL_GROWTH: f64 = 0.33;
 /// How many speeds between the top speed and the redline the drag is checked at.
 const DRAG_SAMPLES: u32 = 64;
 /// The rolling resistance reaches its full value at this speed (m/s) and fades out below it.
 const ROLLING_FULL_SPEED: f64 = 0.5;
 
-/// A turbocharger as the data has it: see [`Turbo`] for what the numbers mean. The engine's
-/// `torque_curve` is then what it makes at full boost.
+/// A turbocharged engine as the data has it: see [`Turbo`] for what the numbers mean. The
+/// engine's `torque_curve` is then what it makes at full boost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurboDef {
     /// Full-throttle torque with no boost, N·m, against rpm.
     pub unboosted_curve: Vec<(f64, f64)>,
-    /// The engine speeds where boost starts to build and where it is full, rpm.
-    pub boost_rpm: (f64, f64),
-    pub spool_time: f64,
-    pub release_time: f64,
-    pub vent_time: f64,
-    /// The engine loads where boost starts and where it is full: see `Turbo::boost_load`.
-    pub boost_load: (f64, f64),
-    /// The pressure at full boost above the air outside, bar, for a gauge. Without it, what the
-    /// two torque curves imply.
+    /// The pressure at full boost, bar. Without it, what the two torque curves imply.
     pub boost_bar: Option<f64>,
+    /// The compressor wheel's diameter, mm. Without it, one that suits the engine's size.
+    pub wheel_mm: Option<f64>,
+    /// The turbine's size, kg/s. Without it, one that suits the engine's size and fuel.
+    pub turbine_flow: Option<f64>,
+    /// How many turbochargers share the engine.
+    pub count: u32,
 }
 
 /// An engine as the vehicle gets it: every number concrete.
@@ -136,7 +139,7 @@ pub struct EngineDef {
     /// Displacement in litres: it sets the engine braking, and an engine sound uses it.
     pub litres: Option<f64>,
     /// The displacement the engine brakes as, where that is not `litres` (a rotary).
-    pub braking_litres: Option<f64>,
+    pub breathing_litres: Option<f64>,
     /// How the pedal becomes torque.
     pub intake: &'static dyn Intake,
     /// The engine sound preset it is heard as.
@@ -171,7 +174,7 @@ pub struct EngineTuning {
     /// Displacement in litres: it sets the engine braking, and an engine sound uses it.
     pub litres: Option<f64>,
     /// The displacement the engine brakes as, where that is not `litres` (a rotary).
-    pub braking_litres: Option<f64>,
+    pub breathing_litres: Option<f64>,
     /// How the pedal becomes torque. Without it, what the vehicle's fuel calls for.
     pub intake: Option<&'static dyn Intake>,
     /// The engine sound preset it is heard as.
@@ -195,7 +198,7 @@ impl EngineTuning {
         pick(&mut self.redline_rpm, &over.redline_rpm);
         pick(&mut self.idle_rpm, &over.idle_rpm);
         pick(&mut self.litres, &over.litres);
-        pick(&mut self.braking_litres, &over.braking_litres);
+        pick(&mut self.breathing_litres, &over.breathing_litres);
         pick(&mut self.intake, &over.intake);
         pick(&mut self.voice, &over.voice);
         pick(&mut self.inertia, &over.inertia);
@@ -364,7 +367,7 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
     let peak = torque_curve.iter().map(|&(_, t)| t).fold(0.0, f64::max);
     ensure(positive(peak), "the engine must make some torque")?;
     ensure(
-        engine_tuning.braking_litres.is_none_or(positive)
+        engine_tuning.breathing_litres.is_none_or(positive)
             && engine_tuning.litres.is_none_or(positive),
         "an engine's displacement must be positive",
     )?;
@@ -384,7 +387,7 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
         redline_rpm,
         idle_rpm: engine_tuning.idle_rpm.unwrap_or(IDLE_SHARE * redline_rpm),
         litres: engine_tuning.litres,
-        braking_litres: engine_tuning.braking_litres,
+        breathing_litres: engine_tuning.breathing_litres,
         intake: engine_tuning.intake.unwrap_or(fuel_intake),
         voice: engine_tuning.voice.clone(),
         inertia: engine_tuning
@@ -499,17 +502,11 @@ impl Vehicle {
         let peak = engine_def.peak_torque();
         let curve = Curve::new(engine_def.torque_curve.clone())?;
         let turbo = match &engine_def.turbo {
-            Some(t) => Some(Turbo {
-                unboosted: Curve::new(t.unboosted_curve.clone())?,
-                boost_rpm: t.boost_rpm,
-                spool_time: t.spool_time,
-                release_time: t.release_time,
-                vent_time: t.vent_time,
-                boost_load: t.boost_load,
-            }),
+            Some(t) => Some(turbo_for(engine_def, t)?),
             None => None,
         };
         let (friction_base, friction_per_krpm) = engine_braking(engine_def);
+        let boost_bar = turbo.as_ref().map(|t| t.boost_bar);
         let engine = Engine::new(EngineSpec {
             turbo,
             intake: engine_def.intake,
@@ -574,7 +571,7 @@ impl Vehicle {
             engine_name: engine_def.name.clone(),
             litres: engine_def.litres,
             voice: engine_def.voice.clone(),
-            boost_bar: engine_def.turbo.as_ref().map(|t| full_boost_bar(t, peak)),
+            boost_bar,
             drag: params.drag,
             rolling: params.rolling,
         })
@@ -594,7 +591,7 @@ impl Vehicle {
 /// torque is all there is to go by.
 fn engine_braking(engine: &EngineDef) -> (f64, f64) {
     let krpm = engine.redline_rpm / 1000.0;
-    match engine.braking_litres.or(engine.litres) {
+    match engine.breathing_litres.or(engine.litres) {
         Some(litres) => {
             // A four-stroke: mean pressure times displacement over two turns.
             let per_bar = 1e5 * litres * 1e-3 / (4.0 * core::f64::consts::PI);
@@ -613,16 +610,34 @@ fn engine_braking(engine: &EngineDef) -> (f64, f64) {
     }
 }
 
-/// The pressure a turbo makes at full boost, bar: as given, else as much more air as it takes
-/// for the `peak` torque over the most the engine makes without it.
-fn full_boost_bar(turbo: &TurboDef, peak: f64) -> f64 {
-    turbo.boost_bar.unwrap_or_else(|| {
-        let unboosted = turbo
-            .unboosted_curve
-            .iter()
-            .map(|&(_, t)| t)
-            .fold(0.0, f64::max);
-        (peak / unboosted.max(1.0) - 1.0).max(0.0)
+/// The turbocharging of `engine`, with what its data leaves out worked out.
+fn turbo_for(engine: &EngineDef, turbo: &TurboDef) -> Result<Turbo, ConfigError> {
+    let unboosted = Curve::new(turbo.unboosted_curve.clone())?;
+    let most = turbo
+        .unboosted_curve
+        .iter()
+        .map(|&(_, t)| t)
+        .fold(0.0, f64::max);
+    let litres = engine
+        .breathing_litres
+        .or(engine.litres)
+        .unwrap_or(most / TORQUE_PER_LITRE);
+    let each = litres / f64::from(turbo.count.max(1));
+    Ok(Turbo {
+        unboosted,
+        // As much more air as it takes for the engine's torque over what it makes without.
+        boost_bar: turbo
+            .boost_bar
+            .unwrap_or_else(|| (engine.peak_torque() / most.max(1.0) - 1.0).max(0.0)),
+        wheel: turbo
+            .wheel_mm
+            .unwrap_or_else(|| WHEEL_FOR_A_LITRE * each.powf(WHEEL_GROWTH))
+            / 1000.0,
+        turbine: turbo
+            .turbine_flow
+            .unwrap_or_else(|| engine.intake.turbine_per_litre() * each),
+        count: turbo.count,
+        litres,
     })
 }
 
@@ -766,7 +781,7 @@ mod tests {
             redline_rpm: Some(5200.0),
             idle_rpm: Some(750.0),
             litres: None,
-            braking_litres: None,
+            breathing_litres: None,
             intake: None,
             voice: None,
             inertia: Some(0.28),
@@ -804,10 +819,10 @@ mod tests {
 
     #[test]
     fn engine_braking_goes_by_the_size_and_not_by_the_torque() {
-        let braking = |litres: Option<f64>, braking_litres: Option<f64>| {
+        let braking = |litres: Option<f64>, breathing_litres: Option<f64>| {
             let tuning = tuned(EngineTuning {
                 litres,
-                braking_litres,
+                breathing_litres,
                 ..big_v8()
             });
             engine_braking(&resolve(&spec(), &tuning).unwrap().engine)
@@ -974,12 +989,10 @@ mod tests {
     fn an_engine_with_a_turbo_builds_with_it_and_without_one_it_does_not() {
         let turbo = TurboDef {
             unboosted_curve: vec![(1000.0, 200.0), (3000.0, 260.0), (5200.0, 280.0)],
-            boost_rpm: (2200.0, 3600.0),
-            spool_time: 0.8,
-            release_time: 0.5,
-            vent_time: 0.15,
-            boost_load: crate::power::DEFAULT_BOOST_LOAD,
             boost_bar: None,
+            wheel_mm: None,
+            turbine_flow: None,
+            count: 1,
         };
         let with = EngineTuning {
             turbo: Some(turbo),
@@ -994,15 +1007,12 @@ mod tests {
         given.engine.turbo.as_mut().unwrap().boost_bar = Some(1.4);
         let given = Vehicle::build_params(&given, 0.0, GearboxType::MANUAL).unwrap();
         assert_eq!(given.boost_bar, Some(1.4));
-        assert_eq!(
-            vehicle.drivetrain.step(0.01, &Default::default()).boost,
-            0.0
-        );
+        assert!(vehicle.drivetrain.step(0.01, &Default::default()).boost < 0.01);
         let plain = resolve(&spec(), &tuned(big_v8())).unwrap();
         assert!(plain.engine.turbo.is_none());
         // A turbo whose numbers cannot work is refused when it is built.
         let mut bad = params.clone();
-        bad.engine.turbo.as_mut().unwrap().boost_rpm = (3600.0, 2200.0);
+        bad.engine.turbo.as_mut().unwrap().wheel_mm = Some(0.0);
         assert!(Vehicle::build_params(&bad, 0.0, GearboxType::MANUAL).is_err());
     }
 }

@@ -46,6 +46,8 @@ impl GasEngine {
         let target = state.rpm.max(0.0) * 2.0 * PI / 60.0;
         core.pedal_target = clamp(state.load, 0.0, 1.0);
         core.given_boost = clamp(state.boost, 0.0, 1.0);
+        // A choked compressor turns faster than it otherwise would.
+        core.given_shaft = clamp(state.shaft, 0.0, 1.2);
         core.cranking = state.starter && !state.running;
         core.ignition = state.running || state.starter;
         core.limiting = state.limiter;
@@ -56,7 +58,7 @@ impl GasEngine {
             core.omega = target;
             core.last_rpm = core.rpm();
             core.gear = state.gear;
-            core.turbo = core.given_boost.sqrt();
+            core.turbo = core.given_shaft;
         }
         if state.gear != core.gear {
             if state.gear != 0 {

@@ -5,28 +5,20 @@ use super::{
     turbocharger::{Turbocharger, boost_and_vent},
 };
 
-/// A turbo whose boost the game works out. It sounds as the original's does, with its shaft
-/// following the game.
+/// A turbo the game works out: its shaft and its pressure. It sounds as the original's does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FollowingTurbo;
 
-/// How fast the shaft takes on the game's boost, s: enough to smooth over the game's frames.
-const RISE_TIME: f64 = 0.03;
-/// How long it takes to run down once the boost goes, s. The pressure vents at once, the shaft
-/// does not: this is the original's time, and what the blow-off valve is left to let out.
-const RUN_DOWN_TIME: f64 = 0.85;
+/// How fast the whistle takes on the game's shaft speed, s: enough to smooth over its frames.
+const SMOOTHING: f64 = 0.03;
 
 impl Aspiration for FollowingTurbo {
     fn control(&self, core: &mut GasCore) {
-        // Pressure goes with the square of the shaft's speed.
-        let target = core.given_boost.sqrt();
-        let time = if target > core.turbo {
-            RISE_TIME
-        } else {
-            RUN_DOWN_TIME * core.spec.spool
-        };
-        core.turbo += (target - core.turbo) * DT / time;
+        core.turbo += (core.given_shaft - core.turbo) * DT / SMOOTHING;
+        // The blow-off valve opens on what the shaft could make when the throttle snaps shut:
+        // the game has let the pressure go by then.
         boost_and_vent(core);
+        core.boost = core.spec.boost_bar * 1e5 * core.given_boost;
     }
 
     fn sound(&self, core: &mut GasCore) -> f64 {

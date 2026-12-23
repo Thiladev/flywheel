@@ -8,6 +8,9 @@ pub struct EngineState {
     /// The turbo's boost as the game works it out, 0 (none) to 1 (full). Only heard on an engine
     /// built with a turbo that the game models.
     pub boost: f64,
+    /// That turbo's shaft speed as a share of the one that makes full boost: what its whistle
+    /// follows. It keeps turning after a lift-off has let the pressure go.
+    pub shaft: f64,
     /// Running on its own. False while cranking or winding down after a stall.
     pub running: bool,
     /// The rev limiter is cutting fuel.

@@ -70,8 +70,8 @@ pub use models::{
 };
 pub use pedals::{ClutchInput, Pedals};
 pub use power::{
-    DEFAULT_BOOST_LOAD, ElectricMotor, Engine, EngineSpec, FuelMetered, Intake, MotorSpec,
-    PowerInput, PowerSource, ThrottledIntake, Turbo,
+    ElectricMotor, Engine, EngineSpec, Exhaust, FuelMetered, Intake, MotorSpec, PowerInput,
+    PowerSource, ThrottledIntake, Turbo,
 };
 pub use trial::{Trial, full_throttle_run};
 pub use units::{RAD_S_PER_RPM, rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};

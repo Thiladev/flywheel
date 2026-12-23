@@ -5,12 +5,14 @@ mod electric;
 mod fuel_metered;
 mod intake;
 mod throttled_intake;
+mod turbo;
 
-pub use combustion::{DEFAULT_BOOST_LOAD, Engine, EngineSpec, Turbo};
+pub use combustion::{Engine, EngineSpec};
 pub use electric::{ElectricMotor, MotorSpec};
 pub use fuel_metered::FuelMetered;
 pub use intake::Intake;
 pub use throttled_intake::ThrottledIntake;
+pub use turbo::{Exhaust, Turbo};
 
 /// What the driver asks of a power source for one sub-step.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -53,6 +55,16 @@ pub trait PowerSource: Send {
 
     /// The turbo's boost, 0 (none, or no turbo) to 1 (full).
     fn boost(&self) -> f64 {
+        0.0
+    }
+
+    /// The turbo's shaft speed, rpm; 0 without one.
+    fn turbo_rpm(&self) -> f64 {
+        0.0
+    }
+
+    /// The turbo's shaft speed as a share of the one that makes full boost, for its whistle.
+    fn turbo_speed(&self) -> f64 {
         0.0
     }
 

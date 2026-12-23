@@ -1,4 +1,4 @@
-use super::Intake;
+use super::{Exhaust, Intake};
 
 /// The pedal's linkage is progressive: the throttle's opening is the pedal to this power.
 const PEDAL_EXPONENT: f64 = 1.5;
@@ -10,6 +10,12 @@ const DEMAND_RISE: f64 = 0.5;
 const FILLING_TURNS: f64 = 2.0;
 const QUICKEST: f64 = 0.02;
 const SLOWEST: f64 = 0.15;
+/// The air that gets past a shut plate, as a share of what an open one lets through.
+const SHUT_AIR: f64 = 0.1;
+/// The opening below which the blow-off valve is open.
+const BLOW_OFF_BELOW: f64 = 0.1;
+/// The exhaust's temperature off and on full fuel, K.
+const EXHAUST_KELVIN: (f64, f64) = (850.0, 1150.0);
 
 /// A petrol engine: a throttle plate and a manifold behind it. A small opening is nearly as good
 /// as a wide one at low revs, far from it at high revs, and the manifold takes a moment to fill.
@@ -29,6 +35,18 @@ impl Intake for ThrottledIntake {
 
     fn lag(&self, rpm: f64) -> f64 {
         (FILLING_TURNS * 60.0 / rpm.max(1.0)).clamp(QUICKEST, SLOWEST)
+    }
+
+    fn exhaust(&self, open: f64, fuel: f64) -> Exhaust {
+        Exhaust {
+            air: SHUT_AIR + (1.0 - SHUT_AIR) * open.clamp(0.0, 1.0),
+            kelvin: EXHAUST_KELVIN.0 + (EXHAUST_KELVIN.1 - EXHAUST_KELVIN.0) * fuel.clamp(0.0, 1.0),
+            blown_off: open < BLOW_OFF_BELOW,
+        }
+    }
+
+    fn turbine_per_litre(&self) -> f64 {
+        0.07
     }
 }
 
