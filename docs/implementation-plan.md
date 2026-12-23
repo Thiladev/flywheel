@@ -326,6 +326,8 @@ Tried in the game and marked done by the user.
 
 **What was built.** It is drawn with the game's own 2D drawing (`CSprite2d::Draw2DPolygon` and `CFont`) from the `CHud::Draw` hook, so there is no new dependency and no DirectX hook. A dial has the revs with the redline, the gear, the speed and the kind of gearbox; five lights above it come on from 76 % of the redline and flash from 96 % and on the limiter; bars show the throttle and, for a gearbox with a clutch pedal, the clutch; messages (stalled, stall assist, a refused gear) are written over it. It hides with the game's own HUD (cutscenes, the menu option, mission scripts). `[hud]` in `FlywheelSA.toml` has `show`, `position`, `scale` and `text` (the old lines of numbers and controls, now off unless asked for). The code is `crates/flywheel-sa/src/hud/`, which draws on a `Canvas`; `game_canvas.rs` is the game's, and `cargo run -p flywheel-sa --example hud_preview -- <folder>` writes SVG pictures of it.
 
+**Boost gauge (added after):** a car whose engine has a turbo gets a small dial beside the tachometer, reading in bar (`hud/boost_gauge.rs`).
+
 ### Phase 9: Coverage and release
 
 - Bikes: they go through the main hook (phase 2), but need their own handling: lean, wheelies, and a sequential gearbox. Quads and monster trucks already go through the main hook; check they behave.

@@ -7,7 +7,7 @@
 use std::{env, fmt::Write as _, fs, path::PathBuf};
 
 use flywheel_sa::hud::{
-    self, Align, Canvas, Color, Dashboard, Font, HudSettings, Point, TextStyle,
+    self, Align, Boost, Canvas, Color, Dashboard, Font, HudSettings, Point, TextStyle,
 };
 
 const SCREEN: (f32, f32) = (1280.0, 720.0);
@@ -66,6 +66,10 @@ fn main() -> std::io::Result<()> {
         throttle: 0.55,
         clutch: Some(0.0),
         limiter: false,
+        boost: Some(Boost {
+            bar: 0.3,
+            full_bar: 0.94,
+        }),
         gearbox: "MANUAL".to_owned(),
         message: None,
     };
@@ -74,6 +78,10 @@ fn main() -> std::io::Result<()> {
         gear: "2".to_owned(),
         speed: 68.0,
         throttle: 1.0,
+        boost: Some(Boost {
+            bar: 0.94,
+            full_bar: 0.94,
+        }),
         ..driving.clone()
     };
     let stalled = Dashboard {

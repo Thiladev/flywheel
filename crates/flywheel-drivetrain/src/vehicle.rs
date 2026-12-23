@@ -120,6 +120,9 @@ pub struct TurboDef {
     pub vent_time: f64,
     /// The engine loads where boost starts and where it is full: see `Turbo::boost_load`.
     pub boost_load: (f64, f64),
+    /// The pressure at full boost above the air outside, bar, for a gauge. Without it, what the
+    /// two torque curves imply.
+    pub boost_bar: Option<f64>,
 }
 
 /// An engine as the vehicle gets it: every number concrete.
@@ -456,8 +459,8 @@ pub struct Vehicle {
     pub litres: Option<f64>,
     /// The engine sound preset the engine is heard as, if it names one.
     pub voice: Option<String>,
-    /// Whether the engine has a turbo.
-    pub turbo: bool,
+    /// For an engine with a turbo, the pressure it makes at full boost, bar.
+    pub boost_bar: Option<f64>,
     /// Air drag: the force is `drag * v * |v|`.
     drag: f64,
     /// Rolling resistance at speed, N.
@@ -571,7 +574,7 @@ impl Vehicle {
             engine_name: engine_def.name.clone(),
             litres: engine_def.litres,
             voice: engine_def.voice.clone(),
-            turbo: engine_def.turbo.is_some(),
+            boost_bar: engine_def.turbo.as_ref().map(|t| full_boost_bar(t, peak)),
             drag: params.drag,
             rolling: params.rolling,
         })
@@ -608,6 +611,19 @@ fn engine_braking(engine: &EngineDef) -> (f64, f64) {
             )
         }
     }
+}
+
+/// The pressure a turbo makes at full boost, bar: as given, else as much more air as it takes
+/// for the `peak` torque over the most the engine makes without it.
+fn full_boost_bar(turbo: &TurboDef, peak: f64) -> f64 {
+    turbo.boost_bar.unwrap_or_else(|| {
+        let unboosted = turbo
+            .unboosted_curve
+            .iter()
+            .map(|&(_, t)| t)
+            .fold(0.0, f64::max);
+        (peak / unboosted.max(1.0) - 1.0).max(0.0)
+    })
 }
 
 /// How many cylinders an engine sound has when none is given: a guess from the torque. Bikes get
@@ -963,6 +979,7 @@ mod tests {
             release_time: 0.5,
             vent_time: 0.15,
             boost_load: crate::power::DEFAULT_BOOST_LOAD,
+            boost_bar: None,
         };
         let with = EngineTuning {
             turbo: Some(turbo),
@@ -971,6 +988,12 @@ mod tests {
         let params = resolve(&spec(), &tuned(with)).unwrap();
         assert!(params.engine.turbo.is_some());
         let mut vehicle = Vehicle::build_params(&params, 0.0, GearboxType::MANUAL).unwrap();
+        // 640 N·m boosted over 280 without.
+        assert!((vehicle.boost_bar.unwrap() - (640.0 / 280.0 - 1.0)).abs() < 1e-9);
+        let mut given = params.clone();
+        given.engine.turbo.as_mut().unwrap().boost_bar = Some(1.4);
+        let given = Vehicle::build_params(&given, 0.0, GearboxType::MANUAL).unwrap();
+        assert_eq!(given.boost_bar, Some(1.4));
         assert_eq!(
             vehicle.drivetrain.step(0.01, &Default::default()).boost,
             0.0

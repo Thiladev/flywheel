@@ -1,4 +1,4 @@
-use super::{tachometer::dial_end, *};
+use super::{boost_gauge, tachometer::dial_end, *};
 
 #[derive(Default)]
 struct Recorder {
@@ -27,6 +27,10 @@ fn dashboard() -> Dashboard {
         throttle: 0.6,
         clutch: Some(0.0),
         limiter: false,
+        boost: Some(Boost {
+            bar: 0.62,
+            full_bar: 0.94,
+        }),
         gearbox: "MANUAL".to_owned(),
         message: Some("Engine stalled".to_owned()),
     }
@@ -92,6 +96,23 @@ fn a_gearbox_without_a_clutch_pedal_has_no_clutch_bar() {
     };
     let recorder = drawn(&HudSettings::default(), &automatic, 0.0);
     assert!(!texts(&recorder).contains(&"C"));
+}
+
+#[test]
+fn only_a_turbo_has_a_boost_gauge() {
+    let with = drawn(&HudSettings::default(), &dashboard(), 0.0);
+    for wanted in ["0.6", "bar", "BOOST"] {
+        assert!(texts(&with).contains(&wanted), "{wanted}");
+    }
+    let without = Dashboard {
+        boost: None,
+        ..dashboard()
+    };
+    let without = drawn(&HudSettings::default(), &without, 0.0);
+    assert!(!texts(&without).contains(&"BOOST"));
+    assert!(with.quads.len() > without.quads.len());
+    assert_eq!(boost_gauge::dial_end(0.94), 1.5);
+    assert_eq!(boost_gauge::dial_end(2.5), 3.0);
 }
 
 #[test]

@@ -22,6 +22,7 @@
 //! release_time = 0.5               # s, falling with the throttle still open
 //! vent_time = 0.12                 # s, falling with the throttle closed (default: release / 4)
 //! boost_load = [0.1, 0.5]          # engine load where boost starts and is full (default as shown)
+//! boost_bar = 0.9                  # what the gauge reads at full boost (default: from the curves)
 //!
 //! [[archetype]]                    # what a kind of vehicle starts from
 //! id = "muscle"
@@ -69,6 +70,8 @@ struct TurboEntry {
     vent_time: Option<f64>,
     /// The engine loads where boost starts and where it is full; defaults to [0.1, 0.5].
     boost_load: Option<(f64, f64)>,
+    /// Pressure at full boost, bar, for a gauge; defaults to what the curves imply.
+    boost_bar: Option<f64>,
 }
 
 impl TurboEntry {
@@ -80,6 +83,7 @@ impl TurboEntry {
             release_time: self.release_time,
             vent_time: self.vent_time.unwrap_or(0.25 * self.release_time),
             boost_load: self.boost_load.unwrap_or(DEFAULT_BOOST_LOAD),
+            boost_bar: self.boost_bar,
         }
     }
 }

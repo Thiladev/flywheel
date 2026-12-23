@@ -71,6 +71,12 @@ a small turbo reaches full boost at a low load, a big one needs the engine pushe
 there is little to start with, and the torque arrives as the revs climb. The level is in the
 drivetrain's output (`boost`) and in the log line, and the engine sound follows it.
 
+The HUD shows it on a gauge, in bar: the level times the pressure at full boost, which is
+`boost_bar`. Every shipped turbo engine gives one: the petrol ones from the figures usually quoted
+for the engines they follow (Subari 0.9, Nissen RB26 0.9, Ferrero 2.9 1.1, twin-turbo rotary 0.7),
+the truck diesels from estimates (1.5, 1.8, 2.5). Without it, the gauge reads how much more torque
+the boosted curve makes at its peak than the unboosted one, which is only a rough stand-in.
+
 Seven engines have one: the Subari 2.0 (a moderate lag), the Nissen RB26 (twin turbos, quick), the
 Ferrero 2.9 (big turbos, a long lag and then all at once), the twin-turbo rotary, and the three
 truck diesels (they come on low; the bigger the engine, the slower). A diesel has no blow-off

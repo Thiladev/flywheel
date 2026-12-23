@@ -54,6 +54,7 @@ boost_rpm = [900, 1700]
 spool_time = 0.8
 release_time = 0.5
 vent_time = 0.5           # no throttle plate to shut: it just runs down
+boost_bar = 1.5
 boost_load = [0.1, 0.6]
 
 [[engine]]
@@ -74,6 +75,7 @@ boost_rpm = [850, 1300]
 spool_time = 1.0
 release_time = 0.6
 vent_time = 0.6
+boost_bar = 1.8
 boost_load = [0.1, 0.6]
 
 [[engine]]
@@ -136,6 +138,7 @@ torque_curve = [[1000, 150], [2000, 200], [3000, 320], [4000, 350], [5000, 340],
 # one twin-scroll turbo: moderate lag
 unboosted_curve = [[1000, 110], [2000, 140], [3000, 165], [4000, 180], [5000, 175], [6000, 155], [6800, 130]]
 boost_rpm = [2000, 3600]
+boost_bar = 0.9
 spool_time = 0.7
 release_time = 0.45
 vent_time = 0.12
@@ -155,6 +158,7 @@ torque_curve = [[1000, 180], [2000, 260], [3000, 330], [4000, 370], [5000, 390],
 # twin small turbos: quick to spool
 unboosted_curve = [[1000, 150], [2000, 190], [3000, 220], [4000, 240], [5000, 245], [6000, 235], [7000, 210], [7200, 200]]
 boost_rpm = [2500, 4000]
+boost_bar = 0.9
 spool_time = 0.6
 release_time = 0.4
 vent_time = 0.12
@@ -185,6 +189,7 @@ torque_curve = [[1000, 200], [2000, 250], [3000, 420], [4000, 580], [5000, 560],
 # big turbos: famously laggy, then they arrive all at once
 unboosted_curve = [[1000, 170], [2000, 210], [3000, 245], [4000, 280], [5000, 300], [6000, 295], [7000, 270], [7500, 245]]
 boost_rpm = [3000, 4300]
+boost_bar = 1.1
 spool_time = 1.0
 release_time = 0.6
 vent_time = 0.2
@@ -310,6 +315,7 @@ boost_rpm = [700, 1200]
 spool_time = 1.3
 release_time = 0.8
 vent_time = 0.8
+boost_bar = 2.5
 boost_load = [0.1, 0.6]
 
 [[engine]]
@@ -366,6 +372,7 @@ torque_curve = [[1000, 130], [2000, 190], [3000, 260], [4000, 290], [5000, 294],
 # sequential twin turbos: a small one for the low revs, a lag in between
 unboosted_curve = [[1000, 120], [2000, 150], [3000, 170], [4000, 185], [5000, 190], [6500, 170], [8000, 140]]
 boost_rpm = [2500, 4500]
+boost_bar = 0.7
 spool_time = 0.6
 release_time = 0.4
 vent_time = 0.12

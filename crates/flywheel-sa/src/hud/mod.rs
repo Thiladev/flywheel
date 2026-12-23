@@ -1,8 +1,9 @@
 //! The HUD (phase 8): a tachometer with the gear and the speed, the clutch and throttle, shift
-//! lights and messages. It draws on a [`Canvas`], which the plugin implements with the game's own
+//! lights, a turbo's boost and messages. It draws on a [`Canvas`], which the plugin implements with the game's own
 //! 2D drawing and the `hud_preview` example with SVG, so that it can be looked at without the
 //! game.
 
+mod boost_gauge;
 mod canvas;
 mod color;
 mod corner;
@@ -16,9 +17,10 @@ mod tachometer;
 pub use canvas::{Align, Canvas, Font, Point, TextStyle};
 pub use color::Color;
 pub use corner::Corner;
-pub use dashboard::Dashboard;
+pub use dashboard::{Boost, Dashboard};
 pub use settings::HudSettings;
 
+use boost_gauge::BoostGauge;
 use pedal_bar::PedalBar;
 use shift_lights::ShiftLights;
 use tachometer::Tachometer;
@@ -31,6 +33,8 @@ const MARGIN: f32 = 14.0;
 /// The pedal bars beside the dial.
 const BAR: (f32, f32) = (7.0, 76.0);
 const BAR_GAP: f32 = 5.0;
+/// The radius of the boost gauge, beyond the pedals.
+const BOOST_RADIUS: f32 = 26.0;
 /// The height of a line of message.
 const MESSAGE_SIZE: f32 = 11.0;
 
@@ -86,6 +90,7 @@ pub fn draw(
     if let Some(clutch) = dashboard.clutch {
         pedals.push(("C", Color::CLUTCH, clutch));
     }
+    let pedal_count = pedals.len();
     for (i, (label, color, amount)) in pedals.into_iter().enumerate() {
         let away = i as f32 * step;
         let x = if corner.right() {
@@ -101,6 +106,23 @@ pub fn draw(
             unit,
         }
         .draw(canvas, amount);
+    }
+
+    if let Some(boost) = dashboard.boost {
+        // Past the last pedal, on the dial's bottom line.
+        let gauge = BOOST_RADIUS * unit;
+        let past = (pedal_count - 1) as f32 * step;
+        let x = if corner.right() {
+            first - past - BAR_GAP * unit - gauge
+        } else {
+            first + past + (BAR.0 + BAR_GAP) * unit + gauge
+        };
+        BoostGauge {
+            centre: (x, centre_y + radius - gauge),
+            radius: gauge,
+            unit,
+        }
+        .draw(canvas, boost);
     }
 
     if let Some(message) = &dashboard.message {

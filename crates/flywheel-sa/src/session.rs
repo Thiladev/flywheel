@@ -11,7 +11,7 @@ use flywheel_drivetrain::{
 };
 
 use crate::derive::{UNITS_TO_MS, build_tuned};
-use crate::hud::Dashboard;
+use crate::hud::{Boost, Dashboard};
 use crate::stock::VehicleInfo;
 use flywheel_camera::Cues;
 
@@ -201,7 +201,7 @@ impl Session {
             },
             speed: self.speed.abs(),
             litres: self.setup.litres,
-            turbo: self.setup.turbo,
+            turbo: self.setup.boost_bar.is_some(),
             preset: self.setup.voice.as_deref().and_then(GasPreset::by_id),
         })
     }
@@ -468,6 +468,10 @@ impl Session {
             throttle: self.pedals.throttle(),
             clutch: model.has_clutch_pedal().then(|| self.pedals.clutch()),
             limiter: output.limiter_active,
+            boost: self.setup.boost_bar.map(|full_bar| Boost {
+                bar: output.boost * full_bar,
+                full_bar,
+            }),
             gearbox: model.id().replace('_', " ").to_uppercase(),
             message: self.message(output),
         })
@@ -926,6 +930,8 @@ mod tests {
         assert!(dashboard.redline_rpm > dashboard.rpm && dashboard.rpm > 0.0);
         assert!(dashboard.clutch.is_some());
         assert_eq!(dashboard.message, None);
+        // No turbo on this one.
+        assert_eq!(dashboard.boost, None);
 
         let mut world = World::automatic(&broadway(), VehicleClass::Car, 0.0);
         world.frame();

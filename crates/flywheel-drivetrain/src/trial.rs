@@ -180,6 +180,7 @@ mod tests {
                     (6500.0, 280.0),
                 ]),
                 turbo: Some(TurboDef {
+                    boost_bar: None,
                     unboosted_curve: vec![(1000.0, 110.0), (3000.0, 160.0), (6500.0, 150.0)],
                     boost_rpm: (2200.0, 3600.0),
                     spool_time: 0.9,
