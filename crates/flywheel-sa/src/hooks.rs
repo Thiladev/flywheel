@@ -19,6 +19,7 @@ use crate::{
     camera::CameraSettings,
     camera_hook,
     chassis::PhysicsSettings,
+    chassis_hook,
     derive::{UNITS_TO_MS, class_for_vehicle_type},
     devices::Devices,
     game::{Transmission, Vehicle},
@@ -325,6 +326,34 @@ unsafe extern "fastcall" fn drive_detour(
     returned
 }
 
+/// Run a wheel frame with the session that began one for `car` this frame, if one did, and see
+/// to what comes of its end: the log and the sound.
+pub(crate) fn with_turning_session<R>(
+    car: *mut Vehicle,
+    run: impl FnOnce(Option<&mut Session>) -> (R, Option<Response>),
+) -> R {
+    let mut flywheel = flywheel();
+    let settings = flywheel
+        .input
+        .as_ref()
+        .map_or_else(SoundSettings::default, |input| input.sound);
+    let mut session = flywheel
+        .session
+        .as_mut()
+        .filter(|active| active.car == car as usize && active.session.is_turning())
+        .map(|active| &mut active.session);
+    let (result, response) = run(session.as_deref_mut());
+    if let (Some(response), Some(session)) = (response, session) {
+        for line in &response.log {
+            tracing::info!("{line}");
+        }
+        if let Some(voice) = session.voice() {
+            sound::update(&voice, settings);
+        }
+    }
+    result
+}
+
 /// How `vehicle` should sound, if it is the player's car and Flywheel is driving it.
 pub fn engine_sound(vehicle: *mut Vehicle) -> Option<Sound> {
     if vehicle.is_null() || vehicle != api::find_player_vehicle() {
@@ -427,6 +456,22 @@ fn drive_with_flywheel(
     let active = flywheel.session.as_mut()?;
     // SAFETY: `car` is the live player vehicle.
     let air_resistance = unsafe { (*car).air_resistance } * api::extra_air_resistance();
+    // Where the physics turns the wheels, the wheel pair hook does the work: the engine has to
+    // step along with the tyres. Only the pedals are taken here.
+    if chassis_hook::wheels_simulated(car as usize) {
+        let gear_byte =
+            active
+                .session
+                .begin_wheels(api::time_step(), gas, velocity, air_resistance, &controls);
+        // SAFETY: `gear` is the car's `m_nCurrentGear`.
+        unsafe { *gear = gear_byte };
+        return Some(Response {
+            returned: 0.0,
+            gear_byte,
+            defeat_coast_brake: false,
+            log: Vec::new(),
+        });
+    }
     let response = active.session.drive(
         api::time_step(),
         gas,

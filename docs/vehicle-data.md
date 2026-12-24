@@ -35,6 +35,11 @@ to reach it: the top gear's redline speed is the limit, so a fast car needs a ta
 archetype has a real-world figure, and the vehicles with a notable one (supercars, police cars,
 trucks that are speed-limited, the rotaries) their own.
 
+A `differential` (on an archetype or a vehicle) is the one of the driven axles: `open`, the
+default, `limited_slip` or `locked`. It only matters where each wheel turns by itself, with the
+[vehicle physics](vehicle-physics-plan.md) on. All-wheel drives have a limited slip one between
+their axles.
+
 ## Engine braking and the pedal
 
 With the throttle shut, an engine that has `litres` holds back with a mean pressure on its pistons
@@ -42,6 +47,9 @@ of 0.7 bar at rest rising by 1.5 bar to the redline, so its size decides and a t
 does not brake. Where an engine breathes as another size, `breathing_litres` says which (a turbo
 goes by it too): the rotaries count as 2.6 litres. An engine without `litres` (the stock ones) holds back with a share of its
 peak torque instead, 7 % at rest and 25 % at the redline.
+
+A stopped engine also resists being turned over: pushing it past a compression takes five times
+the torque of motoring it at rest. That is what holds a car stalled in gear on a slope.
 
 `intake` is how the pedal becomes torque:
 

@@ -11,7 +11,7 @@
 //! The derived numbers are guesses with names, in one place.
 
 use crate::curve::Curve;
-use crate::differential::DriveLayout;
+use crate::differential::{DifferentialType, DriveLayout};
 use crate::drivetrain::Drivetrain;
 use crate::error::{ConfigError, ensure, positive};
 use crate::gearbox::{Gear, GearRatios};
@@ -91,6 +91,9 @@ const TORQUE_SHAPE: [(f64, f64); 8] = [
 /// pistons at rest, bar, and this much more at its redline: friction and pumping.
 const BRAKING_BAR_AT_REST: f64 = 0.7;
 const BRAKING_BAR_RISE: f64 = 1.5;
+/// Pushing a stopped engine over a compression takes this many times the torque it takes to
+/// motor it slowly.
+const COMPRESSION_SHARE: f64 = 5.0;
 /// One of unknown size holds back with these shares of its peak torque, at rest and at the
 /// redline.
 const FRICTION_BASE_SHARE: f64 = 0.07;
@@ -246,6 +249,8 @@ pub struct Tuning {
     /// The drag is then chosen for this speed instead of the stock one, so a vehicle that really
     /// goes faster than the game lets it can.
     pub top_speed: Option<f64>,
+    /// The differential of the driven axles, where it is not an open one.
+    pub differential: Option<DifferentialType>,
 }
 
 impl Tuning {
@@ -258,6 +263,7 @@ impl Tuning {
             wheel_radius: over.wheel_radius.or(self.wheel_radius),
             mass: over.mass.or(self.mass),
             top_speed: over.top_speed.or(self.top_speed),
+            differential: over.differential.or(self.differential),
         }
     }
 }
@@ -268,6 +274,7 @@ pub struct VehicleParams {
     pub class: VehicleClass,
     pub mass: f64,
     pub layout: DriveLayout,
+    pub differential: DifferentialType,
     pub wheel_radius: f64,
     pub engine: EngineDef,
     pub ratios: GearRatios,
@@ -433,6 +440,7 @@ pub fn resolve(spec: &VehicleSpec, tuning: &Tuning) -> Result<VehicleParams, Con
         class: spec.class,
         mass,
         layout: spec.layout,
+        differential: tuning.differential.unwrap_or_default(),
         wheel_radius: radius,
         engine,
         ratios,
@@ -514,6 +522,7 @@ impl Vehicle {
             inertia: engine_def.inertia,
             friction_base,
             friction_per_krpm,
+            compression_torque: COMPRESSION_SHARE * friction_base,
             idle_rpm: engine_def.idle_rpm,
             idle_gain: 2.0,
             idle_max_throttle: 0.45,
@@ -546,6 +555,7 @@ impl Vehicle {
             params.layout,
             reflected_vehicle_inertia(params.mass, radius),
         )?;
+        drivetrain.set_differential(params.differential);
         drivetrain.ignite();
         let total = params.ratios.total(gear);
         if total != 0.0 {
@@ -878,8 +888,7 @@ mod tests {
                 final_drive: Some(3.42),
             },
             wheel_radius: Some(0.34),
-            mass: None,
-            top_speed: None,
+            ..Tuning::default()
         };
         let params = resolve(&spec(), &tuning).unwrap();
         assert_eq!(params.ratios.forward_gears(), 3);
@@ -908,6 +917,7 @@ mod tests {
             wheel_radius: Some(0.3),
             mass: Some(300.0),
             top_speed: Some(50.0),
+            differential: Some(DifferentialType::LIMITED_SLIP),
         };
         let vehicle = Tuning {
             engine: EngineTuning {
@@ -926,6 +936,7 @@ mod tests {
         assert_eq!(merged.gearbox.final_drive, Some(3.0));
         assert_eq!(merged.gearbox.reverse, Some(2.0));
         assert_eq!(merged.wheel_radius, Some(0.3));
+        assert_eq!(merged.differential, Some(DifferentialType::LIMITED_SLIP));
         assert_eq!(merged.mass, Some(300.0));
     }
 

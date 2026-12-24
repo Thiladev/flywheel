@@ -2,9 +2,9 @@
 
 How FlywheelSA gets car physics close to GTA IV's: soft suspension, visible lean and dive, tyres that slide progressively, and wheels that really spin and lock. Player's car only, cars only.
 
-This is separate from [implementation-plan.md](implementation-plan.md), which lists the tyre and suspension model as "not a goal for the first release". That still holds: everything here is **off by default** until step 3 is accepted.
+This is separate from [implementation-plan.md](implementation-plan.md), which lists the tyre and suspension model as "not a goal for the first release". The physics built here is nonetheless **on by default** since step 3 was marked done, for the cars in `models`.
 
-Nothing here is built yet. Statements are marked where they are derived or untested.
+Each step says where it stands. Statements are marked where they are derived or untested.
 
 ## Rules for whoever implements this
 
@@ -150,7 +150,7 @@ A `[physics]` section in `FlywheelSA.toml`, parsed like `[camera]`, with warning
 
 ```toml
 [physics]
-enabled = false      # the whole feature
+enabled = true       # the whole feature
 models = [475]       # model numbers it applies to; an empty list means every supported car
 grip = 1.0           # scales the tyre grip
 stiffness = 1.0      # scales the spring frequency
@@ -271,7 +271,7 @@ Replace the original wheel pair function for supported cars.
 - **Handbrake** (flag bit 5 at `0x428`) locks the rear: sliding grip straight against the motion.
 - **Apply** the forces at the contact points in 1 ms sub-steps, with the per-axis inertia, holding `N` for the frame.
 - **Write back** `m_WheelStates` from the slip, since skid marks, smoke and sound read it. Keep the airborne wheel spin and the tyre temperature updates of the original.
-- **Burnout** (`m_bDoingBurnout`, `u8` at `0x86A`): call the original for that frame until step 3.
+- **Burnout** (`m_bDoingBurnout`, `u8` at `0x86A`): call the original for that frame until step 3 (done there: it is simulated now).
 
 **Tests:** the curve's peak, continuity and sliding value; force never exceeds `μN`; force always opposes slip; a parked car on a slope holds; steady cornering near the target acceleration; the same at 30 and 60 fps; more weight on the front gives understeer and more on the rear oversteer.
 
@@ -314,7 +314,9 @@ Then: "you can still spam turn at high speed and the car won't budge". The log h
 
 **Done when:** the user confirms the car slides progressively, can be caught with counter-steer, and holds still when parked. Compare the Uranus above 120 km/h with and without this: the stock tyre code is a suspect in its speed loss, but that is not proven.
 
-## Step 3: Wheel rotation and drivetrain
+## Step 3: Wheel rotation and drivetrain (done)
+
+**Status: done.** Marked done by the user on 2026-12-24 without a test drive: it has been checked by the tests only. None of the *Done when* list below is confirmed in the game.
 
 Each wheel gets its own speed, so wheelspin, lock-up and differentials become real.
 
@@ -331,6 +333,21 @@ Each wheel gets its own speed, so wheelspin, lock-up and differentials become re
 **Tests:** the existing drivetrain suite; a launch with too much torque spins the wheels and is slower than one at peak slip; hard braking locks and stops later than threshold braking; an open differential spins the unloaded wheel and a limited slip one does not; a stalled engine drags the wheels; 30 and 60 fps agree.
 
 **Done when:** the user confirms burnouts, lock-up and power oversteer, all three gearboxes still work, and 0 to 100 km/h from `cargo xtask report` still roughly matches the game for a car that does not spin its wheels.
+
+### Built
+
+On 2026-12-24. Where it differs from the list above:
+
+- **Wheels** ([wheel.rs](../crates/flywheel-chassis/src/wheel.rs), [tyre.rs](../crates/flywheel-chassis/src/tyre.rs)): 1.2 kg·m² at 0.33 m and 1500 kg, scaled by radius² and by mass (0.7 to 4). The radius is the drivetrain's, not the drawn wheel's. Near rest the tyre holds with whatever keeps the tread on the road, so cars still do not creep.
+- **Brakes** are sized to the tyres. The game asks the handling's deceleration of each wheel, four times what a car could do with it; all four together now ask for 2.2 times the handling's figure. The front share is held between 68 and 80 %, so full pedal can lock the fronts and does not lock the rears first.
+- **Differentials** ([differential/](../crates/flywheel-drivetrain/src/differential/)): open unless a vehicle says `differential = "limited_slip"` or `"locked"`. No shipped car says so yet (the Sabre and the Stallion are meant to be open). All-wheel drives have a limited slip one in the middle.
+- **Engine and tyres step together** at 1 kHz: `Drivetrain::begin_wheels`, `turn_wheels`, `end_wheels`. `Drivetrain::step` is unchanged and still drives bikes and cars the physics does not take.
+- **The springy shaft is not used in this mode.** With the engine following real wheels, a lagged torque fed the rev limiter and engine braking back into itself (15 000 rpm and a stall in a test). Tyres and springs give the jolts.
+- **Burnouts** are simulated: the rear brakes are let go while the game says a burnout is on, the fronts hold the car.
+- **Drawn wheels:** the hook is on the whole of `PreRender`, which turns the wheels again after the original, so which wheel a `ProcessWheelRotation` call was for does not matter.
+- **Without Flywheel's drivetrain** (the engine off, or no session for the car) the game's thrust is put on the wheels as torque: one tyre path for both.
+- The `flywheel` log line ends with `rims_kmh`: the slowest and fastest wheel.
+- **Stalled in gear:** a stalled engine now holds the car on a slope either way, while the player is in it (once they get out the game drives the car again). It only held it facing up before (down a 10 % slope it rolled 98 m in 20 s), because a stopped engine had almost no resistance to turning forwards. It now takes five times its slow motoring friction to push it over a compression. Facing down, that holds the Sabre to about 11° and the Stallion to about 9.5° in first; steeper still rolls, and the handbrake is for that. This is for every car, with or without the vehicle physics.
 
 ## Step 4: Every car
 

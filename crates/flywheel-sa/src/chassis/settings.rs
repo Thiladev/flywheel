@@ -26,7 +26,7 @@ pub struct PhysicsSettings {
 impl Default for PhysicsSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             models: MODELS.to_vec(),
             grip: 1.0,
             stiffness: 1.0,
@@ -113,10 +113,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn off_unless_asked_for() {
+    fn on_unless_switched_off() {
         let settings = PhysicsSettings::parse("").0;
         assert_eq!(settings, PhysicsSettings::default());
-        assert!(!settings.applies_to(475));
+        assert!(settings.applies_to(475));
+        let off = PhysicsSettings::parse("[physics]\nenabled = false\n").0;
+        assert!(!off.applies_to(475));
     }
 
     #[test]

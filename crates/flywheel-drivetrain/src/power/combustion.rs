@@ -7,6 +7,10 @@ use crate::units::{rad_s_to_rpm, rpm_to_rad_s};
 /// Below this shaft speed (rad/s, about 50 rpm) friction fades out, so a stopped engine does not
 /// get pushed backwards by it.
 const FRICTION_FADE_SPEED: f64 = 5.0;
+/// Below this shaft speed (rad/s, about 190 rpm) a stopped engine's next compression is enough
+/// to bring it to rest; faster, it carries over from one to the next, and what they cost on
+/// average is in the friction.
+const CATCH_SPEED: f64 = 20.0;
 
 /// Parameters of a combustion engine. All torques are at the crankshaft.
 #[derive(Debug, Clone)]
@@ -24,6 +28,9 @@ pub struct EngineSpec {
     pub friction_base: f64,
     /// How much that drag grows per 1000 RPM, N·m. This is the engine braking.
     pub friction_per_krpm: f64,
+    /// The torque it takes to push a stopped engine over a compression, N·m. It is what holds a
+    /// car parked in gear.
+    pub compression_torque: f64,
     /// Target idle speed, RPM.
     pub idle_rpm: f64,
     /// Idle controller gain: throttle added per unit of fractional RPM error (1.0 adds 10 % throttle
@@ -77,6 +84,10 @@ impl Engine {
                 && spec.friction_per_krpm.is_finite()
                 && spec.friction_per_krpm >= 0.0,
             "engine friction must not be negative",
+        )?;
+        ensure(
+            spec.compression_torque.is_finite() && spec.compression_torque >= 0.0,
+            "compression torque must not be negative",
         )?;
         if let Some(turbo) = &spec.turbo {
             turbo.check()?;
@@ -276,6 +287,14 @@ impl PowerSource for Engine {
         closed + throttle * (open - closed)
     }
 
+    fn holding_torque(&self, starter: bool) -> f64 {
+        if self.running || starter || self.speed >= CATCH_SPEED {
+            0.0
+        } else {
+            self.spec.compression_torque
+        }
+    }
+
     fn settle(&mut self, _dt: f64) {
         if self.running && rad_s_to_rpm(self.speed) < self.spec.stall_rpm {
             self.running = false;
@@ -316,6 +335,7 @@ mod tests {
             inertia: 0.15,
             friction_base: 15.0,
             friction_per_krpm: 5.0,
+            compression_torque: 100.0,
             idle_rpm: 850.0,
             idle_gain: 2.0,
             idle_max_throttle: 0.45,
@@ -530,5 +550,18 @@ mod tests {
         // The clutch goes down for a shift with the pedal still held.
         hold_loaded(&mut engine, 4000.0, 1.0, 0.0, 1.5);
         assert!(engine.boost() < 0.5, "{}", engine.boost());
+    }
+
+    #[test]
+    fn only_a_stopped_engine_that_is_nearly_still_holds_against_being_turned() {
+        let mut engine = Engine::new(spec(false)).unwrap();
+        assert_eq!(engine.holding_torque(false), 100.0);
+        // The starter is there to get it over the compression.
+        assert_eq!(engine.holding_torque(true), 0.0);
+        engine.set_speed(CATCH_SPEED);
+        assert_eq!(engine.holding_torque(false), 0.0);
+        engine.ignite();
+        engine.set_speed(0.0);
+        assert_eq!(engine.holding_torque(false), 0.0);
     }
 }

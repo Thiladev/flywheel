@@ -28,6 +28,7 @@
 //! wheel_radius = 0.34              # m
 //! mass = 265                       # kg the simulation moves; a bike with its rider, say
 //! top_speed = 230                  # km/h full throttle settles at (default: the game's stock top speed)
+//! differential = "limited_slip"    # of the driven axles: open (default), limited_slip or locked
 //! [archetype.gearbox]
 //! final_drive = 3.42
 //!
@@ -52,8 +53,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 
+use crate::differential::DifferentialType;
 use crate::power::{FuelMetered, Intake, ThrottledIntake};
 use crate::vehicle::{EngineTuning, GearboxTuning, Tuning, TurboDef};
 
@@ -157,6 +160,8 @@ struct ArchetypeEntry {
     wheel_radius: Option<f64>,
     mass: Option<f64>,
     top_speed: Option<f64>,
+    #[serde(default, deserialize_with = "differential")]
+    differential: Option<DifferentialType>,
     #[serde(default)]
     gearbox: GearboxEntry,
 }
@@ -172,8 +177,21 @@ struct VehicleFileEntry {
     wheel_radius: Option<f64>,
     mass: Option<f64>,
     top_speed: Option<f64>,
+    #[serde(default, deserialize_with = "differential")]
+    differential: Option<DifferentialType>,
     #[serde(default)]
     gearbox: GearboxEntry,
+}
+
+fn differential<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<DifferentialType>, D::Error> {
+    let id = String::deserialize(deserializer)?;
+    DifferentialType::by_id(&id).map(Some).ok_or_else(|| {
+        D::Error::custom(format!(
+            "unknown differential `{id}` (expected open, limited_slip or locked)"
+        ))
+    })
 }
 
 /// One vehicle model's entry.
@@ -233,6 +251,7 @@ impl Catalog {
                             wheel_radius: a.wheel_radius,
                             mass: a.mass,
                             top_speed: a.top_speed.map(|kmh| kmh / 3.6),
+                            differential: a.differential,
                         };
                         c.archetypes.insert(a.id, (a.engine, tuning));
                     }),
@@ -249,6 +268,7 @@ impl Catalog {
                                 wheel_radius: v.wheel_radius,
                                 mass: v.mass,
                                 top_speed: v.top_speed.map(|kmh| kmh / 3.6),
+                                differential: v.differential,
                             },
                         };
                         c.vehicles.insert(v.model, entry);

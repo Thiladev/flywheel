@@ -23,7 +23,7 @@ crates/
   flywheel-drivetrain/   engine, clutch and gearbox simulation, shared by every game
   flywheel-audio/        engine sound simulation, shared by every game
   flywheel-camera/       camera motion, shared by every game
-  flywheel-chassis/      body, suspension and tyre simulation, shared by every game
+  flywheel-chassis/      body, suspension, wheel and tyre simulation, shared by every game
   flywheel-sa/           GTA: San Andreas .asi plugin
   xtask/                 build, install and report commands
 ```

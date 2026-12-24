@@ -370,10 +370,10 @@ shake = 1.0
 mic = "outside"
 
 [physics]
-# Experimental: its own suspension and tyres, so the car leans, dives, squats and slides
+# Its own suspension, wheels and tyres, so the car leans, dives, squats and slides
 # progressively, with less grip than the game's and, at speed, steering that follows a slide.
 # With false, or with Flywheel switched off (F9), the game's own physics runs.
-enabled = false
+enabled = true
 # The model numbers it applies to (475 is the Sabre, 439 the Stallion); [] for every car it can.
 models = [475, 439]
 # Scale the tyre grip (0.3 to 3), the springs' bounce (0.5 to 2) and the dampers (0 to 3), and

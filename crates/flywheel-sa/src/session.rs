@@ -2,12 +2,17 @@
 //! game tells `CalculateDriveAcceleration` (gas pedal, speed) and what the driver does (clutch,
 //! gear keys) into the velocity change the game applies to the driven wheels.
 //!
+//! For a car whose wheels the vehicle physics turns, a frame goes in three parts instead: the
+//! pedals ([`Session::begin_wheels`]), then the engine stepped against the four wheels as the
+//! tyres are (the session is their [`WheelDrive`]), then [`Session::finish_wheels`].
+//!
 //! Pure logic, no game memory: tested on any host.
 
 use flywheel_audio::GasPreset;
+use flywheel_chassis::{Spinner, WheelDrive};
 use flywheel_drivetrain::{
-    ClutchInput, DriverInput, Gear, GearboxType, Input, Output, Pedals, ShiftOutcome, ShiftRequest,
-    Tuning, Vehicle, VehicleClass, Wants,
+    ClutchInput, DriverInput, Gear, GearboxType, Input, Output, Pedals, Rotor, ShiftOutcome,
+    ShiftRequest, Tuning, Vehicle, VehicleClass, Wants, WheelFrame,
 };
 
 use crate::derive::{UNITS_TO_MS, build_tuned};
@@ -111,6 +116,23 @@ pub struct Response {
     pub log: Vec<String>,
 }
 
+/// What the tyres did to the driven wheels over a wheel frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Driven {
+    /// What their tyres pushed the car forward with, N.
+    pub force: f64,
+    /// What their brakes held them back with, N·m.
+    pub brake_torque: f64,
+    /// How fast the fastest and the slowest of the four turn at their rims, m/s, for the log.
+    pub rims: (f64, f64),
+}
+
+/// A wheel frame between its start and its end.
+struct Turning {
+    frame: WheelFrame,
+    dt: f64,
+}
+
 /// Flywheel's state for one vehicle.
 pub struct Session {
     setup: Vehicle,
@@ -135,6 +157,10 @@ pub struct Session {
     residual: f64,
     /// The air resistance the game was taking from the vehicle at the last frame.
     air_resistance: f32,
+    turning: Option<Turning>,
+    /// The speed a wheel frame ended at, m/s, to see how fast the car is gathering speed.
+    ended: Option<f64>,
+    rims: (f64, f64),
 }
 
 impl Session {
@@ -180,6 +206,9 @@ impl Session {
             previous: None,
             residual: 0.0,
             air_resistance: 0.0,
+            turning: None,
+            ended: None,
+            rims: (0.0, 0.0),
         })
     }
 
@@ -236,26 +265,18 @@ impl Session {
         self.setup.peak_torque
     }
 
-    /// One call of `CalculateDriveAcceleration`.
-    ///
-    /// `time_step` is the game's frame time (1.0 is 1/50 s), `gas` the gas pedal (negative to
-    /// reverse), `velocity` the forward speed in game units, `wheels_on_ground` the number of
-    /// driven wheels in contact with the road and `air_resistance` the vehicle's own
-    /// (`CPhysical::m_fAirResistance`), whose slowing the thrust makes up for.
-    pub fn drive(
-        &mut self,
-        time_step: f32,
-        gas: f32,
-        velocity: f32,
-        wheels_on_ground: u8,
-        air_resistance: f32,
-        controls: &Controls,
-    ) -> Response {
+    /// The frame's length, s, and the car's speed, m/s, from the game's terms.
+    fn frame_of(time_step: f32, velocity: f32) -> (f64, f64) {
         let dt = f64::from(time_step) / UNITS_TO_MS;
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         let speed = f64::from(velocity) * UNITS_TO_MS;
         let speed = if speed.is_finite() { speed } else { 0.0 };
-        let radius = self.setup.wheel_radius;
+        (dt, speed)
+    }
+
+    /// Turn what the driver does this frame into what the drivetrain is given: the pedals and
+    /// the gear request.
+    fn controls_input(&mut self, dt: f64, speed: f64, gas: f32, controls: &Controls) -> Input {
         self.speed = speed;
 
         // The accelerator pushes the way the gear goes. With the manual pedals the gas is never
@@ -296,6 +317,132 @@ impl Session {
             },
             dt,
         );
+        self.gas = gas;
+        self.starter = controls.starter;
+        if model.has_clutch_pedal() {
+            self.pedals
+                .update_assist(self.last.as_ref(), speed, self.setup.idle_rpm, dt);
+        }
+        Input {
+            throttle: self.pedals.throttle(),
+            // A gearbox without a clutch pedal has a converter or the like to do the job.
+            clutch: if model.has_clutch_pedal() {
+                self.pedals.clutch_command()
+            } else {
+                0.0
+            },
+            shift,
+            starter: controls.starter,
+            wheel_speed: speed / self.setup.wheel_radius,
+            external_wheel_torque: -self.setup.resistance(speed) * self.setup.wheel_radius,
+        }
+    }
+
+    /// The gear byte the game is to hold.
+    fn gear_byte(&self, gear: Gear) -> u8 {
+        match gear {
+            Gear::Reverse => 0,
+            Gear::Neutral => 1,
+            Gear::Forward(n) => n.min(self.game_gears),
+        }
+    }
+
+    /// The rolling radius of the wheels, m.
+    pub fn wheel_radius(&self) -> f64 {
+        self.setup.wheel_radius
+    }
+
+    /// Start a frame in which the vehicle physics turns the wheels, from what
+    /// `CalculateDriveAcceleration` was told. Returns the gear byte as it stands.
+    pub fn begin_wheels(
+        &mut self,
+        time_step: f32,
+        gas: f32,
+        velocity: f32,
+        air_resistance: f32,
+        controls: &Controls,
+    ) -> u8 {
+        let (dt, speed) = Self::frame_of(time_step, velocity);
+        let input = self.controls_input(dt, speed, gas, controls);
+        self.air_resistance = air_resistance;
+        self.previous = None;
+        self.returned = 0.0;
+        self.turning = Some(Turning {
+            frame: self.setup.drivetrain.begin_wheels(&input),
+            dt,
+        });
+        let gear = self
+            .last
+            .map_or(self.setup.drivetrain.gear(), |o| o.target_gear);
+        self.gear_byte(gear)
+    }
+
+    /// Whether a wheel frame has begun and not ended.
+    pub fn is_turning(&self) -> bool {
+        self.turning.is_some()
+    }
+
+    /// What drag and rolling resistance change the car's speed by along its length this frame,
+    /// m/s, given the game's `velocity` and `time_step`. The game's own air resistance is given
+    /// back: the simulation has a drag of its own, fitted to the stock top speed.
+    pub fn push(&self, time_step: f32, velocity: f32) -> f64 {
+        let (dt, speed) = Self::frame_of(time_step, velocity);
+        let drag = self.setup.resistance(speed) / self.setup.mass * dt;
+        // Never past rest.
+        let drag = drag.clamp(-speed.abs(), speed.abs());
+        air_resistance_loss(velocity, self.air_resistance, time_step) * UNITS_TO_MS - drag
+    }
+
+    /// End the wheel frame. `driven` is what the tyres did to the driven wheels and `velocity`
+    /// the speed the car ended at, game units.
+    pub fn finish_wheels(&mut self, driven: Driven, velocity: f32) -> Option<Response> {
+        let turning = self.turning.take()?;
+        let (_, speed) = Self::frame_of(0.0, velocity);
+        let radius = self.setup.wheel_radius;
+        let dt = turning.dt;
+        // What the road puts against the driven wheels: what they push with, less what goes into
+        // gathering speed, and what the brakes hold back.
+        let gathering = match self.ended {
+            Some(before) if dt > 0.0 => (speed - before) / dt,
+            _ => 0.0,
+        };
+        let road_load = (driven.force - self.setup.mass * gathering) * radius + driven.brake_torque;
+        self.ended = Some(speed);
+        self.speed = speed;
+        self.rims = driven.rims;
+        let output = self.setup.drivetrain.end_wheels(turning.frame, road_load);
+        self.last = Some(output);
+        self.watch(&output, dt);
+        let gear_byte = self.gear_byte(output.target_gear);
+        let log = self.log_lines(&output, gear_byte);
+        Some(Response {
+            returned: 0.0,
+            gear_byte,
+            defeat_coast_brake: false,
+            log,
+        })
+    }
+
+    /// One call of `CalculateDriveAcceleration`.
+    ///
+    /// `time_step` is the game's frame time (1.0 is 1/50 s), `gas` the gas pedal (negative to
+    /// reverse), `velocity` the forward speed in game units, `wheels_on_ground` the number of
+    /// driven wheels in contact with the road and `air_resistance` the vehicle's own
+    /// (`CPhysical::m_fAirResistance`), whose slowing the thrust makes up for.
+    pub fn drive(
+        &mut self,
+        time_step: f32,
+        gas: f32,
+        velocity: f32,
+        wheels_on_ground: u8,
+        air_resistance: f32,
+        controls: &Controls,
+    ) -> Response {
+        let (dt, speed) = Self::frame_of(time_step, velocity);
+        let radius = self.setup.wheel_radius;
+        let input = self.controls_input(dt, speed, gas, controls);
+        self.turning = None;
+        self.ended = None;
 
         // What the game did with the last frame's thrust, for the log.
         let velocity_units = f64::from(velocity);
@@ -308,26 +455,6 @@ impl Session {
             let blend = dt / (RESIDUAL_FILTER_TIME + dt);
             self.residual += blend * (seen - self.residual);
         }
-        self.gas = gas;
-        self.starter = controls.starter;
-        if model.has_clutch_pedal() {
-            self.pedals
-                .update_assist(self.last.as_ref(), speed, self.setup.idle_rpm, dt);
-        }
-
-        let input = Input {
-            throttle: self.pedals.throttle(),
-            // A gearbox without a clutch pedal has a converter or the like to do the job.
-            clutch: if model.has_clutch_pedal() {
-                self.pedals.clutch_command()
-            } else {
-                0.0
-            },
-            shift,
-            starter: controls.starter,
-            wheel_speed: speed / radius,
-            external_wheel_torque: -self.setup.resistance(speed) * radius,
-        };
         let output = self.setup.drivetrain.step(dt, &input);
         self.last = Some(output);
 
@@ -362,11 +489,7 @@ impl Session {
         self.previous = Some((velocity_units, returned * wheels_pushing - given_back));
 
         self.watch(&output, dt);
-        let gear_byte = match output.target_gear {
-            Gear::Reverse => 0,
-            Gear::Neutral => 1,
-            Gear::Forward(n) => n.min(self.game_gears),
-        };
+        let gear_byte = self.gear_byte(output.target_gear);
         let log = self.log_lines(&output, gear_byte);
         Response {
             returned: returned as f32,
@@ -410,7 +533,8 @@ impl Session {
         vec![format!(
             "flywheel rpm={:.0} gear={:?} clutch={:.2} throttle={:.2} speed_kmh={:.1} \
              wheel_torque={:.0} returned={:.5} locked={} running={} gas={:.2} assist={:.2} \
-             game_decel={:.1} air={:.5} boost={:.2} turbo_rpm={:.0} limiter={} slip={:.0}",
+             game_decel={:.1} air={:.5} boost={:.2} turbo_rpm={:.0} limiter={} slip={:.0} \
+             rims_kmh={:.0}..{:.0}",
             output.engine_rpm(),
             output.target_gear,
             self.pedals.clutch(),
@@ -428,6 +552,8 @@ impl Session {
             output.turbo_rpm,
             output.limiter_active,
             output.slip_speed * 9.549,
+            self.rims.1 * 3.6,
+            self.rims.0 * 3.6,
         )]
     }
 
@@ -536,6 +662,27 @@ impl Session {
     }
 }
 
+/// The drivetrain, stepped with the tyres. The physics' wheels are front left, rear left, front
+/// right, rear right; the drivetrain's are front then rear, each left then right.
+impl WheelDrive for Session {
+    fn torques(&mut self, h: f64, wheels: &[Spinner; 4]) -> [f64; 4] {
+        let Some(turning) = &mut self.turning else {
+            return [0.0; 4];
+        };
+        let rotor = |i: usize| Rotor {
+            speed: wheels[i].speed,
+            inertia: wheels[i].inertia,
+            torque: wheels[i].torque,
+        };
+        let [front, rear] = self.setup.drivetrain.turn_wheels(
+            &mut turning.frame,
+            h,
+            &[[rotor(0), rotor(2)], [rotor(1), rotor(3)]],
+        );
+        [front[0], rear[0], front[1], rear[1]]
+    }
+}
+
 /// The velocity (game units, signed like `velocity`) the game takes off a vehicle in one frame
 /// with its air resistance: `CPhysical::ApplyAirResistance` multiplies the speed by
 /// `(1 - |speed| * air_resistance) ^ time_step`.
@@ -555,6 +702,7 @@ fn air_resistance_loss(velocity: f32, air_resistance: f32, time_step: f32) -> f6
 mod tests {
     use super::*;
     use crate::derive::fixtures::*;
+    use flywheel_chassis::{Axes, Body, Inertia, Tyre, Vec3, Wheel, WheelState, step_tyres};
 
     /// 60 frames per second, in the game's time step units.
     const STEP: f32 = 50.0 / 60.0;
@@ -702,6 +850,328 @@ mod tests {
             }
             time
         }
+    }
+
+    /// A car whose wheels the physics turns, on a flat road: a body carried by the tyres alone,
+    /// its loads fixed at what it rests on.
+    struct Road {
+        session: Session,
+        body: Body,
+        wheels: [Wheel; 4],
+        gas: f32,
+        brake: f64,
+        controls: Controls,
+        states: [WheelState; 4],
+        gear_byte: u8,
+        /// The tyres' friction coefficient.
+        grip: f64,
+        /// What a slope pulls the car back with, m/s².
+        slope: f64,
+        /// The rear brakes are let go.
+        burnout: bool,
+    }
+
+    impl Road {
+        fn new(info: &VehicleInfo, gearbox: GearboxType) -> Self {
+            let session = Session::new(info, VehicleClass::Car, 0.0, gearbox).unwrap();
+            let radius = session.wheel_radius();
+            let mass = f64::from(info.mass);
+            Self {
+                body: Body {
+                    mass,
+                    inertia: Inertia {
+                        pitch: 2.0 * mass,
+                        roll: 0.5 * mass,
+                        yaw: 2.0 * mass,
+                    },
+                    axes: Axes {
+                        right: Vec3::new(1.0, 0.0, 0.0),
+                        forward: Vec3::new(0.0, 1.0, 0.0),
+                        up: Vec3::UP,
+                    },
+                    velocity: Vec3::ZERO,
+                    angular_velocity: Vec3::ZERO,
+                },
+                wheels: [Wheel {
+                    speed: 0.0,
+                    radius,
+                    inertia: 1.2,
+                    brake: 0.0,
+                    locked: false,
+                }; 4],
+                session,
+                gas: 0.0,
+                brake: 0.0,
+                controls: Controls::default(),
+                states: [WheelState::Rolling; 4],
+                gear_byte: 1,
+                grip: 0.9,
+                slope: 0.0,
+                burnout: false,
+            }
+        }
+
+        fn velocity(&self) -> f32 {
+            (self.body.velocity.y / UNITS_TO_MS) as f32
+        }
+
+        fn kmh(&self) -> f64 {
+            self.body.velocity.y * 3.6
+        }
+
+        fn rear_rim_kmh(&self) -> f64 {
+            self.wheels[1].speed * self.wheels[1].radius * 3.6
+        }
+
+        fn frame(&mut self) {
+            let velocity = self.velocity();
+            self.session
+                .begin_wheels(STEP, self.gas, velocity, 0.0, &self.controls);
+            self.body.velocity.y += self.session.push(STEP, velocity) - self.slope * DT;
+            let load = self.body.mass * 20.0 / 4.0;
+            let tyres: [Option<Tyre>; 4] = std::array::from_fn(|i| {
+                Some(Tyre {
+                    arm: Vec3::new(
+                        if i < 2 { -0.75 } else { 0.75 },
+                        if i % 2 == 0 { 1.35 } else { -1.35 },
+                        0.0,
+                    ),
+                    forward: Vec3::new(0.0, 1.0, 0.0),
+                    left: Vec3::new(-1.0, 0.0, 0.0),
+                    ground_velocity: Vec3::ZERO,
+                    load,
+                    static_load: load,
+                    grip: self.grip,
+                    sliding: 0.75,
+                })
+            });
+            for (i, wheel) in self.wheels.iter_mut().enumerate() {
+                let rear = i % 2 == 1;
+                wheel.brake = if self.burnout && rear {
+                    0.0
+                } else {
+                    self.brake
+                };
+            }
+            let stepped = step_tyres(
+                &mut self.body,
+                &tyres,
+                &mut self.wheels,
+                &mut self.session,
+                DT,
+            )
+            .unwrap();
+            self.states = stepped.states;
+            let driven = Driven {
+                force: stepped.forward_force[1] + stepped.forward_force[3],
+                brake_torque: stepped.brake_torque[1] + stepped.brake_torque[3],
+                rims: (0.0, 0.0),
+            };
+            let velocity = self.velocity();
+            let response = self.session.finish_wheels(driven, velocity).unwrap();
+            self.gear_byte = response.gear_byte;
+            self.controls.shift = ShiftRequest::None;
+        }
+
+        fn run(&mut self, seconds: f64) {
+            for _ in 0..(seconds / DT).round() as usize {
+                self.frame();
+            }
+        }
+
+        /// Full throttle until `kmh`; the time it took, or `limit`.
+        fn time_to(&mut self, kmh: f64, limit: f64) -> f64 {
+            self.gas = 1.0;
+            let mut time = 0.0;
+            while time < limit && self.kmh() < kmh {
+                self.frame();
+                time += DT;
+            }
+            time
+        }
+    }
+
+    #[test]
+    fn with_turning_wheels_an_automatic_pulls_away_shifts_and_reaches_its_top_speed() {
+        let info = broadway();
+        let stock_top = f64::from(info.max_velocity) * UNITS_TO_MS * 3.6;
+        let mut road = Road::new(&info, GearboxType::HYDRAULIC_AUTOMATIC);
+        // Sticky enough not to spin: the same car pushed by thrust alone then takes about as
+        // long.
+        road.grip = 2.5;
+        road.run(1.0);
+        let launch = road.time_to(100.0, 30.0);
+        let mut thrust = World::automatic(&info, VehicleClass::Car, 0.0);
+        thrust.run(1.0);
+        let thrust_launch = thrust.accelerate_to(100.0, f64::INFINITY, 30.0);
+        assert!(
+            (launch / thrust_launch - 1.0).abs() < 0.2,
+            "0 to 100 km/h took {launch} s, {thrust_launch} s by thrust"
+        );
+        road.run(60.0);
+        let top = road.kmh();
+        assert!(
+            (0.9 * stock_top..1.01 * stock_top).contains(&top),
+            "top speed {top} km/h against the stock {stock_top}"
+        );
+        assert_eq!(road.gear_byte, 4);
+        // Cruising, the wheels turn with the road.
+        assert!((road.rear_rim_kmh() - top).abs() < 0.03 * top);
+    }
+
+    #[test]
+    fn lifting_off_and_braking_slow_the_car_and_it_holds_still() {
+        let mut road = Road::new(&broadway(), GearboxType::HYDRAULIC_AUTOMATIC);
+        road.time_to(80.0, 30.0);
+        road.gas = 0.0;
+        road.run(2.0);
+        let coasting = road.kmh();
+        assert!((60.0..78.0).contains(&coasting), "{coasting}");
+        road.brake = 2000.0;
+        road.run(4.0);
+        assert!(road.kmh().abs() < 0.5, "{}", road.kmh());
+        road.run(5.0);
+        assert!(road.kmh().abs() < 0.5, "{}", road.kmh());
+        assert!(road.session.output().engine_running);
+    }
+
+    #[test]
+    fn dumping_the_clutch_at_high_revs_spins_the_driven_wheels() {
+        let mut road = Road::new(&broadway(), GearboxType::MANUAL);
+        road.controls.clutch = true;
+        road.run(0.3);
+        road.controls.shift = ShiftRequest::Gear(Gear::Forward(1));
+        road.frame();
+        road.gas = 1.0;
+        road.brake = 0.0;
+        road.run(1.0);
+        road.controls.clutch = false;
+        let mut spun = false;
+        let mut fastest: f64 = 0.0;
+        for _ in 0..90 {
+            road.frame();
+            spun |= road.states[1] == WheelState::Spinning;
+            fastest = fastest.max(road.rear_rim_kmh() - road.kmh());
+        }
+        assert!(spun, "slip {fastest} km/h at {}", road.kmh());
+        assert_eq!(road.states[0], WheelState::Rolling);
+    }
+
+    #[test]
+    fn braking_to_a_stop_in_gear_stops_the_car_and_the_wheels_and_holds_them() {
+        let mut road = Road::new(&broadway(), GearboxType::MANUAL);
+        road.controls.clutch = true;
+        road.run(0.3);
+        road.controls.shift = ShiftRequest::Gear(Gear::Forward(1));
+        road.frame();
+        road.gas = 0.5;
+        road.run(0.5);
+        road.controls.clutch = false;
+        road.run(3.0);
+        assert!(road.kmh() > 10.0, "{}", road.kmh());
+        road.gas = 0.0;
+        road.brake = 3000.0;
+        road.run(5.0);
+        assert!(road.kmh().abs() < 0.5, "{}", road.kmh());
+        assert!(
+            road.wheels[1].speed.abs() < 0.01,
+            "{}",
+            road.wheels[1].speed
+        );
+        // The stall assist takes the clutch, as it does without the physics.
+        assert!(road.session.output().engine_running);
+    }
+
+    #[test]
+    fn a_stalled_engine_in_gear_holds_the_wheels_on_a_slope_and_neutral_does_not() {
+        // Facing up it and down it, in first and in reverse. A positive slope pulls the car
+        // backwards. Compression is good for 2 m/s² either way; against the gear, an engine
+        // that cannot turn backwards holds what the tyres can; with it, a steep slope turns
+        // the engine over.
+        let first = Gear::Forward(1);
+        let cases = [
+            (first, 2.0, true),
+            (first, -2.0, true),
+            (first, 6.0, true),
+            (first, -9.0, false),
+            (Gear::Reverse, 2.0, true),
+            (Gear::Reverse, -2.0, true),
+            (Gear::Reverse, -6.0, true),
+            (Gear::Reverse, 9.0, false),
+        ];
+        for (gear, slope, holds) in cases {
+            let mut road = Road::new(&broadway(), GearboxType::MANUAL);
+            road.controls.clutch = true;
+            road.run(0.3);
+            road.controls.shift = ShiftRequest::Gear(gear);
+            road.frame();
+            // Let in with the brake on, so that nothing moves for the stall assist to save.
+            road.brake = 3000.0;
+            road.controls.clutch = false;
+            road.run(2.0);
+            assert!(!road.session.output().engine_running);
+            road.brake = 0.0;
+            road.slope = slope;
+            road.run(10.0);
+            let case = format!("{gear:?}, slope {slope}: {} km/h", road.kmh());
+            if holds {
+                assert!(road.kmh().abs() < 0.5, "{case}");
+            } else {
+                assert!(road.kmh().abs() > 5.0, "{case}");
+            }
+
+            road.controls.clutch = true;
+            road.run(2.0);
+            assert!(road.kmh() * slope < -5.0, "{case}");
+        }
+    }
+
+    #[test]
+    fn standing_on_the_brake_and_the_gas_burns_out_and_letting_go_drives_off() {
+        let mut road = Road::new(&broadway(), GearboxType::HYDRAULIC_AUTOMATIC);
+        road.run(1.0);
+        road.gas = 1.0;
+        road.brake = 3000.0;
+        road.burnout = true;
+        road.run(3.0);
+        assert!(road.kmh().abs() < 10.0, "{} km/h", road.kmh());
+        assert!(road.rear_rim_kmh() > 30.0, "{}", road.rear_rim_kmh());
+        assert_eq!(road.states[1], WheelState::Spinning);
+        road.brake = 0.0;
+        road.burnout = false;
+        road.run(3.0);
+        assert!(road.kmh() > 40.0, "{}", road.kmh());
+    }
+
+    #[test]
+    fn with_turning_wheels_the_reverse_key_still_backs_up() {
+        let mut road = Road::new(&broadway(), GearboxType::HYDRAULIC_AUTOMATIC);
+        road.run(1.0);
+        road.gas = -1.0;
+        road.run(3.0);
+        assert!(road.kmh() < -10.0, "{} km/h", road.kmh());
+        assert!(road.rear_rim_kmh() < -10.0, "{}", road.rear_rim_kmh());
+        assert_eq!(road.gear_byte, 0);
+    }
+
+    #[test]
+    fn on_road_tyres_first_gear_spins_the_rear_wheels_and_takes_longer() {
+        let launch = |grip| {
+            let mut road = Road::new(&broadway(), GearboxType::HYDRAULIC_AUTOMATIC);
+            road.grip = grip;
+            road.run(1.0);
+            let mut spun = false;
+            road.gas = 1.0;
+            for _ in 0..90 {
+                road.frame();
+                spun |= road.states[1] == WheelState::Spinning;
+            }
+            (road.kmh(), spun)
+        };
+        let (gripping, spun) = launch(2.5);
+        assert!(!spun);
+        let (spinning, spun) = launch(0.6);
+        assert!(spun && spinning < 0.8 * gripping, "{spinning} {gripping}");
     }
 
     #[test]
@@ -1140,31 +1610,35 @@ mod tests {
 
     #[test]
     fn on_a_slope_a_stalled_engine_in_gear_holds_the_car_and_nothing_else_does() {
-        // 10 % uphill: 2 m/s² backwards, against nothing but what the session returns.
-        let gravity = (2.0 * DT / UNITS_TO_MS) as f32;
-        let metres_after = |world: &mut World, seconds: f64| {
-            let mut moved = 0.0;
-            for _ in 0..(seconds / DT).round() as usize {
-                world.velocity -= gravity;
-                world.frame();
-                moved += world.kmh() / 3.6 * DT;
-            }
-            moved
-        };
+        // 10 % up and down: 2 m/s² backwards or forwards, against nothing but what the session
+        // returns.
+        for slope in [2.0, -2.0] {
+            let gravity = (slope * DT / UNITS_TO_MS) as f32;
+            let metres_after = |world: &mut World, gravity: f32, seconds: f64| {
+                let mut moved = 0.0;
+                for _ in 0..(seconds / DT).round() as usize {
+                    world.velocity -= gravity;
+                    world.frame();
+                    moved += world.kmh() / 3.6 * DT;
+                }
+                moved
+            };
 
-        // Let go of the clutch at a standstill: the engine stalls and stays in gear.
-        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
-        world.select(Gear::Forward(1));
-        world.velocity = 0.0;
-        metres_after(&mut world, 2.0);
-        assert!(!world.session.output().engine_running);
-        let moved = metres_after(&mut world, 20.0);
-        assert!((-0.2..=0.0).contains(&moved), "{moved} m");
+            // Let go of the clutch at a standstill on the flat: the engine stalls and stays in
+            // gear.
+            let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
+            world.select(Gear::Forward(1));
+            world.velocity = 0.0;
+            metres_after(&mut world, 0.0, 2.0);
+            assert!(!world.session.output().engine_running);
+            let moved = metres_after(&mut world, gravity, 20.0);
+            assert!(moved.abs() < 0.2, "slope {slope}: {moved} m");
 
-        // With the clutch held it is free.
-        world.controls.clutch = true;
-        let moved = metres_after(&mut world, 5.0);
-        assert!(moved < -10.0, "{moved} m");
+            // With the clutch held it is free.
+            world.controls.clutch = true;
+            let moved = metres_after(&mut world, gravity, 5.0);
+            assert!(moved * slope < -20.0, "slope {slope}: {moved} m");
+        }
     }
 
     #[test]

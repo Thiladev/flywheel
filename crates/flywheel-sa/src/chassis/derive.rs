@@ -25,9 +25,6 @@ const REST: (f64, f64) = (0.03, 0.8);
 const ROLL_INERTIA: f64 = 0.2;
 /// The tyres' peak acceleration aimed for, per unit of traction multiplier, m/s².
 const PEAK: f64 = 22.0;
-/// What the stock grip is scaled by to get there, from the measured stock grip, in the frames
-/// that still run the game's tyres.
-const GRIP_SCALE: f64 = 0.65;
 /// How much more grip the rear has than the front at an even traction bias, as a share of
 /// their mean either way, how much of the handling's bias counts, and the bounds of the
 /// result. The rear is never short of the front, which would spin the car from a tap of the
@@ -35,6 +32,9 @@ const GRIP_SCALE: f64 = 0.65;
 const BALANCE: f64 = 0.04;
 const BIAS_WEIGHT: f64 = 0.4;
 const BALANCE_RANGE: (f64, f64) = (0.01, 0.06);
+/// The front's share of the braking, whatever the handling says between these: with the weight
+/// that braking throws forward, less would lock the rear first and spin the car.
+const FRONT_BRAKE: (f32, f32) = (0.68, 0.8);
 /// The gravity the peak acceleration is meant under, m/s².
 const GRAVITY_OF_PEAK: f64 = 20.0;
 /// How far a suspension line's height may be from the line length the car says it has, metres.
@@ -104,8 +104,6 @@ pub struct Setup {
     pub inertia: Inertia,
     pub steering: Steering,
     pub tyres: TyreSetup,
-    /// What the game's tyre forces are multiplied by, where they are still used.
-    pub tyre_scale: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -196,7 +194,7 @@ impl Stock {
         let coefficient = peak / GRAVITY_OF_PEAK;
         let bias = f64::from(self.traction_bias) - 0.5;
         let rear_lead = (BALANCE - bias * BIAS_WEIGHT).clamp(BALANCE_RANGE.0, BALANCE_RANGE.1);
-        let brake_bias = self.brake_bias.clamp(0.0, 1.0);
+        let brake_bias = self.brake_bias.clamp(FRONT_BRAKE.0, FRONT_BRAKE.1);
         let tyres = TyreSetup {
             grip: (
                 coefficient * (1.0 - rear_lead),
@@ -234,7 +232,6 @@ impl Stock {
                 peak_acceleration: peak,
             },
             tyres,
-            tyre_scale: (GRIP_SCALE * settings.grip) as f32,
         })
     }
 
@@ -388,10 +385,10 @@ mod tests {
         // The rear grips a little more than the front.
         assert!((setup.tyres.grip.0 - 0.77 * 0.96).abs() < 1e-6);
         assert!((setup.tyres.grip.1 - 0.77 * 1.04).abs() < 1e-6);
-        assert!((setup.tyres.brake_bias.0 - 1.1).abs() < 1e-6);
+        // The handling's even split is moved forward to where the fronts lock first.
+        assert!((setup.tyres.brake_bias.0 - 1.36).abs() < 1e-6);
         assert!((setup.steering.front_distance - 1.35).abs() < 1e-6);
         assert!((setup.steering.lock - 35.0_f64.to_radians()).abs() < 1e-6);
-        assert!((setup.tyre_scale - 0.65).abs() < 1e-6);
 
         let harder = PhysicsSettings {
             grip: 1.5,
@@ -400,7 +397,7 @@ mod tests {
             ..PhysicsSettings::default()
         };
         let other = stock.setup(&harder, 20.0).unwrap();
-        assert!((other.tyre_scale - 0.975).abs() < 1e-6);
+        assert!(other.tyres.grip.0 > 1.4 * setup.tyres.grip.0);
         assert!(
             other.suspension.corners[0].spring.rate() > setup.suspension.corners[0].spring.rate()
         );

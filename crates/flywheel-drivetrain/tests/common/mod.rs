@@ -28,6 +28,7 @@ pub fn engine_spec() -> EngineSpec {
         inertia: 0.2,
         friction_base: 15.0,
         friction_per_krpm: 5.0,
+        compression_torque: 100.0,
         idle_rpm: 850.0,
         idle_gain: 2.0,
         idle_max_throttle: 0.45,

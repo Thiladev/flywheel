@@ -68,6 +68,13 @@ pub trait PowerSource: Send {
         0.0
     }
 
+    /// The torque that holds a stopped shaft against being turned, N·m: it opposes the motion
+    /// and never drives it, like a brake. Only a source that is not turning itself over has any,
+    /// and nothing does while the `starter` is at work.
+    fn holding_torque(&self, _starter: bool) -> f64 {
+        0.0
+    }
+
     /// Starts instantly, at idle. For tests and for spawning into a running car.
     fn ignite(&mut self);
 

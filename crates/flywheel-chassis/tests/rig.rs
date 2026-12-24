@@ -5,11 +5,12 @@
 //! what the tyres' force acting after the suspension adds at low frame rates.
 
 use flywheel_chassis::{
-    Axes, Body, Contact, Corner, Damper, Inertia, Rack, Spring, Steering, Suspension, Travel, Tyre,
-    Vec3, step_tyres,
+    Axes, Body, Contact, Corner, Damper, Inertia, Rack, Spring, Steady, Steering, Suspension,
+    Travel, Tyre, Vec3, Wheel, WheelState, step_tyres,
 };
 
 const GRAVITY: f64 = 20.0;
+const RADIUS: f64 = 0.33;
 const MASS: f64 = 1700.0;
 const TRAVEL: f64 = 0.5;
 /// From the top of a suspension line to the lowest point of the wheel.
@@ -24,6 +25,8 @@ struct Rig {
     suspension: Suspension,
     /// The bump's height, m, under the front left wheel.
     bump: f64,
+    /// Once the tyre model has run: it starts them rolling with the car.
+    wheels: Option<[Wheel; 4]>,
 }
 
 /// The load on a wheel and the compression that carries it in the stock game.
@@ -68,6 +71,7 @@ impl Rig {
                 anti_roll: 0.0,
             },
             bump: 0.0,
+            wheels: None,
         }
     }
 
@@ -243,8 +247,9 @@ struct Driver {
 }
 
 impl Rig {
-    /// One frame with the tyre model in place of a given acceleration.
-    fn drive(&mut self, dt: f64, driver: Driver, grip: (f64, f64)) {
+    /// One frame with the tyre model in place of a given acceleration. Returns each wheel's
+    /// state.
+    fn drive(&mut self, dt: f64, driver: Driver, grip: (f64, f64)) -> [WheelState; 4] {
         let time_step = dt * 50.0;
         self.body.velocity.z -= GRAVITY * dt;
         self.body.angular_velocity = self.body.angular_velocity * 0.99_f64.powf(time_step);
@@ -270,13 +275,29 @@ impl Rig {
                 static_load: MASS * GRAVITY / 4.0,
                 grip: if front { grip.0 } else { grip.1 },
                 sliding: 0.75,
-                drive: if front { 0.0 } else { driver.drive },
-                brake: driver.brake,
-                locked: driver.handbrake && !front,
             })
         });
-        step_tyres(&mut self.body, &tyres, dt).expect("a finite step");
+        let rolling = self.body.velocity.dot(self.body.axes.forward) / RADIUS;
+        let wheels = self.wheels.get_or_insert(
+            [Wheel {
+                speed: rolling,
+                radius: RADIUS,
+                inertia: 1.2,
+                brake: 0.0,
+                locked: false,
+            }; 4],
+        );
+        for (i, wheel) in wheels.iter_mut().enumerate() {
+            let front = i % 2 == 0;
+            wheel.brake = driver.brake * RADIUS;
+            wheel.locked = driver.handbrake && !front;
+        }
+        let push = driver.drive * RADIUS;
+        let mut torques = Steady([0.0, push, 0.0, push]);
+        let stepped =
+            step_tyres(&mut self.body, &tyres, wheels, &mut torques, dt).expect("a finite step");
         self.integrate(dt);
+        stepped.states
     }
 
     fn speed(&self) -> f64 {
@@ -377,14 +398,16 @@ impl Rig {
                 }
                 start += press.seconds;
             }
-            braked |= now.brake || now.handbrake;
+            braked |= now.brake || now.handbrake || now.floored > 0.0;
             ramp += (now.steer - ramp).clamp(-dt / 0.2, dt / 0.2);
             let forward = self.body.axes.forward;
             let travel = Travel {
                 forward: self.body.velocity.dot(forward),
                 left: self.body.velocity.dot(Vec3::UP.cross(forward)),
             };
-            let drive = if braked && time < start {
+            let drive = if now.floored > 0.0 {
+                now.floored / RADIUS
+            } else if braked && time < start {
                 0.0
             } else {
                 ((speed - self.speed()) * MASS).clamp(0.0, 2200.0) / 2.0
@@ -412,6 +435,8 @@ struct Press {
     steer: f64,
     brake: bool,
     handbrake: bool,
+    /// The engine's torque on each rear wheel, N m, in place of holding the speed.
+    floored: f64,
 }
 
 /// A steering key, or none.
@@ -421,10 +446,16 @@ const fn steer(seconds: f64, steer: f64) -> Press {
         steer,
         brake: false,
         handbrake: false,
+        floored: 0.0,
     }
 }
 
 impl Press {
+    const fn floored(mut self, torque: f64) -> Self {
+        self.floored = torque;
+        self
+    }
+
     const fn braking(mut self) -> Self {
         self.brake = true;
         self
@@ -577,5 +608,23 @@ fn braking_stops_it_in_a_straight_line() {
         // At 12 m/s² of grip, less what the load costs: about 2.7 s.
         assert!((2.3..3.5).contains(&seconds), "{fps} fps: {seconds} s");
         assert!(rig.body.angular_velocity.z.abs() < 0.01);
+    }
+}
+
+#[test]
+fn flooring_it_in_a_turn_swings_the_rear_out_and_lifting_off_catches_it() {
+    for fps in [30.0, 60.0] {
+        let slid = |torque: f64| {
+            let mut rig = Rig::new();
+            rig.body.velocity.y = 20.0;
+            let furthest = rig.keys(fps, &[steer(1.4, 1.0).floored(torque)], 7.0);
+            (furthest, rig.slide().abs())
+        };
+        // Short of what the tyres hold, then well past it: a V8 in a low gear.
+        let (held, _) = slid(1000.0);
+        assert!(held < 10.0, "{fps} fps: {held}°");
+        let (furthest, end) = slid(2000.0);
+        assert!((15.0..60.0).contains(&furthest), "{fps} fps: {furthest}°");
+        assert!(end < 2.0, "{fps} fps: still at {end}°");
     }
 }

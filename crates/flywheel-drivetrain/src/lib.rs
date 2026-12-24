@@ -48,6 +48,7 @@ mod models;
 mod pedals;
 mod power;
 mod shaft;
+mod transaxle;
 mod trial;
 mod units;
 mod vehicle;
@@ -56,8 +57,11 @@ mod vehicle;
 pub use catalog::{Catalog, VehicleEntry};
 pub use coupling::{Clutch, Coupling, DirectCoupling, Driveline, TorqueConverter};
 pub use curve::Curve;
-pub use differential::DriveLayout;
-pub use drivetrain::{Drivetrain, Input, MAX_FRAME_TIME, MAX_SUBSTEP, Output};
+pub use differential::{
+    Differential, DifferentialType, DriveLayout, LimitedSlipDifferential, LockedDifferential,
+    OpenDifferential, Rotor,
+};
+pub use drivetrain::{Drivetrain, Input, MAX_FRAME_TIME, MAX_SUBSTEP, Output, WheelFrame};
 pub use error::ConfigError;
 pub use gearbox::{
     Gear, GearRatios, Gearbox, GearboxInput, HPatternGearbox, HydraulicAutomaticGearbox,
@@ -73,6 +77,7 @@ pub use power::{
     ElectricMotor, Engine, EngineSpec, Exhaust, FuelMetered, Intake, MotorSpec, PowerInput,
     PowerSource, ThrottledIntake, Turbo,
 };
+pub use transaxle::{WheelTorques, Wheels};
 pub use trial::{Trial, full_throttle_run};
 pub use units::{RAD_S_PER_RPM, rad_s_to_rpm, reflected_vehicle_inertia, rpm_to_rad_s};
 pub use vehicle::{

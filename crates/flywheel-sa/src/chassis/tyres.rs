@@ -1,7 +1,7 @@
 //! What the game asks of each wheel, turned into what the tyre model takes: the grip on this
 //! surface, the engine's and the brake's force, and the wheel's state in the game's numbers.
 
-use flywheel_chassis::WheelState;
+use flywheel_chassis::{Wheel, WheelState};
 
 /// The handling flag of a handbrake that steers the rear wheels instead of locking them.
 const HANDBRAKE_STEERS: u32 = 0x40;
@@ -12,6 +12,15 @@ const OFFROAD_2: u32 = 0x20_0000;
 /// The traction the game passes for the player's car, per unit of traction multiplier. Anything
 /// else is a cheat or a mode at work, which the grip keeps.
 const STOCK_TRACTION: f32 = 0.001;
+/// The game asks the handling's deceleration of every wheel, four times what a car could do with
+/// it. The brakes are sized so that all four together, full on, ask for this many times the
+/// handling's figure: a little more than a dry road gives, so that the fronts can be locked.
+const BRAKES: f64 = 2.2;
+
+/// A car wheel's inertia, kg m², at this radius, m, on a car of this mass, kg.
+const WHEEL: (f64, f64, f64) = (1.2, 0.33, 1500.0);
+/// How far the mass scales it: a kart's wheels and a truck's.
+const WHEEL_MASS: (f64, f64) = (0.7, 4.0);
 
 /// What a car's tyres are.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -126,7 +135,7 @@ impl TyreSetup {
         let brake = if axle.brake == 0.0 {
             0.0
         } else {
-            force((axle.brake * bias).abs())
+            force((axle.brake * bias).abs()) * BRAKES / 4.0
         };
         Demand {
             grip,
@@ -134,6 +143,34 @@ impl TyreSetup {
             drive: force(thrust),
             brake,
             locked: !front && ground.handbrake && self.handling_flags & HANDBRAKE_STEERS == 0,
+        }
+    }
+
+    /// The wheel as the tyre model steps it, turning at `speed` rad/s with this `radius`, m,
+    /// given what is asked of it. In a burnout the rear brakes let go: keys cannot hold the
+    /// pedal at just the fronts' worth.
+    #[must_use]
+    pub fn wheel(
+        &self,
+        wheel: usize,
+        demand: Demand,
+        speed: f64,
+        radius: f64,
+        burnout: bool,
+    ) -> Wheel {
+        let size = radius / WHEEL.1;
+        let heft = (f64::from(self.mass) / WHEEL.2).clamp(WHEEL_MASS.0, WHEEL_MASS.1);
+        let brake = if burnout && !is_front(wheel) {
+            0.0
+        } else {
+            demand.brake * radius
+        };
+        Wheel {
+            speed,
+            radius,
+            inertia: WHEEL.0 * size * size * heft,
+            brake: if brake.is_finite() { brake } else { 0.0 },
+            locked: demand.locked,
         }
     }
 
@@ -159,21 +196,6 @@ impl TyreSetup {
             WheelState::Skidding => 2,
             WheelState::Locked => 3,
         }
-    }
-}
-
-/// The turning speed of a wheel in the air, rad per 1/50 s and negative forwards, a frame after
-/// `speed`: the engine spins a driven one up, and it coasts down otherwise. The game's rule.
-#[must_use]
-pub fn speed_in_air(speed: f32, driven: bool, acceleration: f32) -> f32 {
-    if !driven || acceleration == 0.0 {
-        speed * 0.95
-    } else if acceleration > 0.0 {
-        if speed < 1.0 { speed - 0.1 } else { speed }
-    } else if speed > -1.0 {
-        speed + 0.05
-    } else {
-        speed
     }
 }
 
@@ -244,8 +266,8 @@ mod tests {
             setup().demand(0, braking, ROAD),
             setup().demand(1, braking, ROAD),
         );
-        close(front.brake, 2500.0 * 1600.0 * 0.0024);
-        close(rear.brake, 2500.0 * 1600.0 * 0.0016);
+        close(front.brake, 2500.0 * 1600.0 * 0.0024 * 0.55);
+        close(rear.brake, 2500.0 * 1600.0 * 0.0016 * 0.55);
         close(rear.drive, 4000.0);
         assert_eq!(front.drive, 0.0);
     }
@@ -358,13 +380,29 @@ mod tests {
     }
 
     #[test]
-    fn the_games_states_and_wheels_in_the_air() {
+    fn a_wheel_is_as_heavy_as_its_car_and_a_burnout_frees_the_rear_brakes() {
+        let demand = Demand {
+            grip: 1.0,
+            drive: 0.0,
+            brake: 4000.0,
+            locked: false,
+        };
+        let wheel = |wheel, mass, burnout| {
+            TyreSetup { mass, ..setup() }.wheel(wheel, demand, 3.0, 0.33, burnout)
+        };
+        assert!((wheel(0, 1500.0, false).inertia - 1.2).abs() < 1e-9);
+        assert!((wheel(0, 3000.0, false).inertia - 2.4).abs() < 1e-9);
+        assert!((wheel(0, 100.0, false).inertia - 0.84).abs() < 1e-9);
+        assert!((wheel(1, 1500.0, false).brake - 1320.0).abs() < 1e-9);
+        assert_eq!(wheel(1, 1500.0, true).brake, 0.0);
+        assert!(wheel(0, 1500.0, true).brake > 0.0);
+    }
+
+    #[test]
+    fn the_games_states() {
         let setup = setup();
         assert_eq!(setup.game_state(1, WheelState::Spinning, 1.0), 1);
         assert_eq!(setup.game_state(1, WheelState::Spinning, -1.0), 0);
         assert_eq!(setup.game_state(0, WheelState::Locked, 0.0), 3);
-        assert!(speed_in_air(0.0, true, 0.01) < 0.0);
-        assert!(speed_in_air(0.0, true, -0.01) > 0.0);
-        assert!((speed_in_air(-1.0, false, 0.01) + 0.95).abs() < 1e-6);
     }
 }

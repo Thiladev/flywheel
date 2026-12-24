@@ -1,4 +1,4 @@
-//! Where the drive torque goes: front axle, rear axle, or both.
+//! Which axles the drive torque goes to: front, rear, or both.
 
 use crate::error::{ConfigError, ensure};
 
