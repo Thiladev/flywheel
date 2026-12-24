@@ -22,7 +22,10 @@ How Flywheel goes from an empty workspace to a playable FlywheelSA release: a re
 ```
 crates/
   flywheel-drivetrain/   pure Rust, no game code, SI units, fully unit-tested
-  flywheel-sa/           .asi plugin: game structs, hooks, input, HUD, config
+  flywheel-audio/        the engine sound simulation, no game code
+  flywheel-camera/       the camera motion, no game code
+  flywheel-sa/           .asi plugin: game structs, hooks, input, HUD, sound output, config
+  xtask/                 build, install and report commands
 ```
 
 - **`flywheel-drivetrain`** is the simulation. It takes inputs (throttle, clutch, gear request, wheel speed), steps with a fixed timestep, and returns wheel torque and engine state (RPM, stalled, gear). It knows nothing about any game.
@@ -84,6 +87,20 @@ Most differences between vehicles are just parameters of the same model (a sport
 ## Phases
 
 Each phase ends with something you can check, either in tests or in game.
+
+| Phase | Status |
+|---|---|
+| 0. Toolchain and dev install | Done |
+| 1. Plugin bootstrap | Done |
+| 2. Observe the stock drivetrain | Done |
+| 3. Drivetrain simulation | Done |
+| 4. Drive the player's car with the sim | Done |
+| 5. Input | Built. Keyboard works; the controller layout is rough, to be revisited |
+| 6. Per-vehicle configuration | Done, with some parts left for later. Engine response added after: done |
+| 7. Engine sound | Done. Physical turbo model added after: done |
+| 8. HUD | Done, including the boost gauge added after |
+| 9. Coverage and release | Not started |
+| 10. Camera motion | Done |
 
 ### Phase 0: Toolchain and dev install (done)
 
@@ -249,15 +266,22 @@ A vehicle is now built in two steps: `resolve` (a spec from the game's stock han
 - **Entries so far:** 138 of the 160 stock cars and bikes (batch 3 covered Los Santos traffic, see `vehicle-data.md`): the first six (Sabre, Regina, Infernus, Picador, Bus, HPV1000), then a second batch by archetype (sedans, coupes, compacts, turbo sport cars, four supercars, 4x4s and pickups, seven bikes), each with a fictional engine and the ratios of the kind of box it had. Archetypes carry an engine and ratios. Bikes set `mass` (bike and rider), because the game's 350 to 800 kg would make a realistic engine crawl.
 - **`cargo xtask report`:** 0 to 100 km/h and top speed for every entry against the same vehicle derived from the stock handling, flagging the ones that are far apart. The stock numbers come from the game's `handling.cfg` and `vehicles.ide`, which gives the stock handling of every model on the host.
 - **Turbos:** an engine can have a turbo (`[engine.turbo]` in the data), worked out from its size (see *Physical turbo model* in phase 7); the pressure it builds blends an unboosted and a full-boost torque curve. Seven engines use one (the Subari 2.0, the Nissen RB26, the Ferrero 2.9, the twin-turbo rotary and the three truck diesels); the boost and the shaft speed are in the drivetrain output and the log line. The engine sound follows them (phase 7). Superchargers need no model beyond a curve, since their boost follows the revs.
-- **Engine response (built, not yet judged in the game):**
+- **Engine response (done; tried in the game and found to work):**
   - *Engine braking* comes from the engine's size (0.7 bar mean pressure at rest, 2.2 bar at the redline; `breathing_litres` where that is not its displacement), no longer from its peak torque, so a turbo 2.0 no longer brakes like a 5 L V8. Stock engines, of unknown size, keep the torque rule.
   - *Intake:* how the pedal becomes torque is its own type (`power/intake.rs`). A throttled engine gives most of its torque on a small pedal at low revs, little more than the pedal's share near the redline, and fills its manifold over two turns; a diesel follows the pedal straight. The automatic's schedule judges a part pedal by the same curve.
-  - *Turbo diesels:* the three truck diesels have boost models. Measured by `cargo xtask report`, the trucks take up to about 6 % longer to 100 km/h.
+  - *Turbo diesels:* the three truck diesels have boost models, now worked out by the physical turbo model (phase 7).
   - *Springy driveline* (`shaft.rs`): the torque to the wheels goes through a damped two-mass spring (3 to 8 Hz, slower in lower gears), so a dumped clutch or a stamp on the gas jolts and shudders. Only what the wheels are given is shaped; engine and wheels stay rigidly joined inside, so it cannot destabilise the game's physics. Off with the clutch open, and through a torque converter until it locks up. To tune by feel: its damping and frequency.
 - **To look at later: the Uranus (rotary coupe) is slow at highway speed.** In a Los Santos test it pulled as predicted up to about 80 km/h but stalled near 125 km/h; after the plugin started giving back the game's *extra air resistance zone* drag too (`api::extra_air_resistance`, multiplying the vehicle's air resistance; it is logged as `air=` on the `flywheel rpm=` line) it went on to about 140 km/h, which is still slower than a modern small hatchback feels at that range. The simulation's own top speed (147 km/h, the stock ceiling) was a separate cause of this and is fixed: entries now carry a `top_speed` (see `vehicle-data.md`), 250 km/h for the Uranus. What remains is the loss above, in the game. Things to check: whether the zone drag is fully given back (watch `game_decel` and `air=` on a straight run in a zone and out of one); whether the game's wheel-spin limit (`CVehicle::ProcessWheel`: a friction circle per driven wheel, with a sticky spinning state that cuts the adhesion by the handling's traction loss) clips the thrust of a rear-drive car at speed, since an all-wheel-drive car such as the Turismo shows no such loss; the car's in-game top speed against the 250 km/h it is now set to; and whether the same loss appears on the other rear-drive cars.
 - **Not done:** the clutch capacity and the shift times are still the model's; a vehicle cannot choose its gearbox type (the player's setting wins); no reload while driving; the other 22 (quad, karts, mowers, farm, airport and construction vehicles, military, monster trucks, RC vehicles, caddy, bicycles) use the derived numbers.
 
 #### The rest of phase 6
+
+The plan for the whole phase, as written before it was built. How it turned out:
+
+- **Layer 1, derived from the game's data: built, simpler than written.** There is one torque curve shape; a diesel only has a lower redline, and electric cars are treated as petrol. Engine inertia is scaled from the peak torque, not `fEngineInertia`. The gearbox type is the player's setting, not chosen from the flags.
+- **Layer 2, archetypes: built** (`crates/flywheel-sa/data/archetypes.toml`).
+- **Layer 3, per-model values: built**, keyed by model id, in the plugin's data and in `flywheel/*.toml` next to the exe (not `config/vehicles/` by model name).
+- **Reload while driving: not built** (see *Left for later*), so only the first half of *Done when* is met.
 
 `handling.cfg` isn't enough on its own. It has mass (kg), gear count, top speed, drive type (F/R/4), engine type (P/D/E), drag, traction and flags (bike, van, bus, big, street racer, 1st/2nd-gear boost). `fEngineAcceleration` and `fEngineInertia` are abstract tuning values, not physical ones. It has no torque curve, power, idle or redline, gear ratios, final drive, clutch strength, or manual/automatic choice. Wheel radius comes from `vehicles.ide` (wheel scale), not `handling.cfg`.
 
@@ -297,7 +321,7 @@ Marked done by the user, and since then the sound was replaced once more (below)
 
 **Done when:** you can hear the revs rise and fall with each shift, and hear a stall.
 
-#### Physical turbo model (built, not yet judged in the game)
+#### Physical turbo model (done)
 
 A turbo used to be a fitted level following a target with three time constants. It is now worked out from its size (`power/turbo.rs`; the data keys are in `vehicle-data.md`).
 
@@ -307,6 +331,7 @@ A turbo used to be a fitted level following a target with three time constants. 
 - **Load:** an engine driving nothing sends the turbine 15 % as much. This stands for what an unloaded engine's exhaust lacks, and keeps a rev in neutral from making boost.
 - **Matching:** the seven engines' wheel and turbine sizes were fitted to the old model's lag and boost threshold. Measured by `cargo xtask report`, the petrol turbo cars reach 100 km/h within 0.3 s of before and the trucks a few per cent sooner.
 - **Not modelled:** sequential turbos, compressor surge, intercooler heat soak. The compressor is a formula, not a measured map.
+- **In the game:** tried with the diesel trucks and found really good. Their whistle was distorted on spool-up and spool-down, because the sound's intake pressure jumped once a game frame; it now moves over 0.1 s (`gas/following_turbo.rs`). That fix has not been confirmed in the game yet.
 
 #### Left for later
 
@@ -328,12 +353,14 @@ Tried in the game and marked done by the user.
 
 ### Phase 9: Coverage and release
 
+Not started. Some of it is already there from earlier phases: bikes go through the hook with a sequential box, and the cars and bikes met in Los Santos have their own configs (phase 6).
+
 - Bikes: they go through the main hook (phase 2), but need their own handling: lean, wheelies, and a sequential gearbox. Quads and monster trucks already go through the main hook; check they behave.
 - Check behaviour with cheats, nitro, damaged engines, water, and cars with special handling (monster trucks, the Vortex).
 - Default configs for the most-driven cars.
 - Packaging: `FlywheelSA.asi`, config folder, readme, install guide. Releases on GitHub.
 
-### Phase 10: Camera motion
+### Phase 10: Camera motion (done)
 
 The stock camera sits rigidly behind the car, so a shift, a launch and a hard stop are only heard and seen on the gauges. Racing games move the camera to carry what the body feels: it drops back when the car accelerates, comes forward under braking, and gets a small jolt when the torque cuts out at a shift or comes back. This phase adds that, driven by the simulation.
 
@@ -343,7 +370,7 @@ The stock camera sits rigidly behind the car, so a shift, a launch and a hard st
 - **How in SA.** Find where the camera's final position is worked out for the car-follow modes (chase, bumper, hood, cinematic) and nudge it after the game has computed it, with the original function called untouched. The addresses are to be found and checked like the others (version check, offset assertions, logging). Only while a Flywheel session is driving the player's car, and never during scripted cameras or cutscenes.
 - **Config.** A master strength (0 turns it off, and the default is modest because some players get motion sick), a strength per camera mode, FOV on or off, and a key to toggle it with the rest of Flywheel.
 
-**Status: built, not yet tried in the game.** Taken before phase 9 at the user's request, because driving felt slow. `crates/flywheel-camera` (game-agnostic) turns the car's speed and the drivetrain's cues (gear, engine running, limiter) into a nudge: a spring drops the camera back on acceleration and brings it forward under braking, a second one dips and lifts the view, and a gear change, a stall and a start give knocks. For the sense of speed, the field of view widens with speed (18 degrees at 180 km/h, most of it by 100). The camera also trembles from about 60 km/h, growing with speed, which the plan did not ask for. Its first version moved the camera along two sine waves, which made the car itself seesaw and looked very bad in the game; it now swings the camera around the car, so the car holds still and the world shakes, with an irregular fine jitter. The acceleration is measured from the car's real velocity, so brakes and crashes count (a hill only through the speed it costs). The camera answers a change of acceleration in full and then eases to 40 % of it, as a body gets used to a steady push. It never swings against what the car is doing: a first version that went past its resting place on a lift or a stop was nauseating. `camera_hook.rs` hooks `CCamera::Process` (0x52B730), puts the game's own placement back before each frame and nudges it afterwards, only in the chase views and the bumper view, not in widescreen (cutscenes), and only while Flywheel drives the player's car. They also draw further from the car with speed (2.5 m more by 180 km/h; 1.2 m could hardly be seen). The chase views are also raised (0.6 m by default; 1.2 was too high) and tipped down to keep looking at the same point 15 m out, because the stock camera is too low to see the road; the plan did not ask for this. `[camera]` in `FlywheelSA.toml` has `strength`, `height` (both 0 is the stock camera), `chase`, `bumper`, `distance`, `fov` and `shake`. Not done: lateral motion in corners.
+**Status: done.** Marked done by the user after several rounds of tuning in the game. Taken before phase 9 at the user's request, because driving felt slow. `crates/flywheel-camera` (game-agnostic) turns the car's speed and the drivetrain's cues (gear, engine running, limiter) into a nudge: a spring drops the camera back on acceleration and brings it forward under braking, a second one dips and lifts the view, and a gear change, a stall and a start give knocks. For the sense of speed, the field of view widens with speed (18 degrees at 180 km/h, most of it by 100). The camera also trembles from about 60 km/h, growing with speed, which the plan did not ask for. Its first version moved the camera along two sine waves, which made the car itself seesaw and looked very bad in the game; it now swings the camera around the car, so the car holds still and the world shakes, with an irregular fine jitter. The acceleration is measured from the car's real velocity, so brakes and crashes count (a hill only through the speed it costs). The camera answers a change of acceleration in full and then eases to 40 % of it, as a body gets used to a steady push. It never swings against what the car is doing: a first version that went past its resting place on a lift or a stop was nauseating. `camera_hook.rs` hooks `CCamera::Process` (0x52B730), puts the game's own placement back before each frame and nudges it afterwards, only in the chase views and the bumper view, not in widescreen (cutscenes), and only while Flywheel drives the player's car. They also draw further from the car with speed (2.5 m more by 180 km/h; 1.2 m could hardly be seen). The chase views are also raised (0.6 m by default; 1.2 was too high) and tipped down to keep looking at the same point 15 m out, because the stock camera is too low to see the road; the plan did not ask for this. `[camera]` in `FlywheelSA.toml` has `strength`, `height` (both 0 is the stock camera), `chase`, `bumper`, `distance`, `fov` and `shake`. Not done: lateral motion in corners.
 
 **Done when:** a hard launch visibly pulls the camera back and it settles, a shift gives a small dip and recovery, braking pushes the camera forward, nothing moves at idle, it looks the same at 30 and 60 fps, and with it off the camera is exactly the stock one.
 
