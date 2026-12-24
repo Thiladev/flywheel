@@ -279,12 +279,30 @@ On 2026-12-24, waiting for a test drive. Where it differs from the list above:
 
 - **The second call does all four wheels**, the first only holds its arguments. Both steering angles are then known, whichever axle the game processes first. If the tyre step fails, both calls go to the original.
 - **One grip for both directions.** Instead of serving drive or brake first, a tyre asked for more than it has gives both ways in proportion. With throttle and brake on keys, serving them first left no sideways grip and the simulated car spun.
-- **The front lets go first:** front grip is 6 % under the handling's, rear 6 % over.
+- **The front lets go first.** Front and rear differ by 8 % each way at an even `traction_bias`, half of the handling's bias counts, and the rear stays 5 to 12 % over the mean.
 - **Peak grip** is `16 * traction_multiplier / 20 * grip`.
 - The game's cheat and mode changes to traction are kept (the ratio of the `traction` argument to stock), as are its rear tyre temperature, its coasting brake with the pedal released, and rear wheels that steer.
 - A burnout frame runs the original with step 1's grip scale and turn correction.
 - The log line now has `slide`: the angle between where the car points and where it goes.
 - Not done here: tyre temperature from burnouts only decays (the burnout itself is the original's), and a burst tyre keeps its lower grip but loses the stock's random sideways tug.
+
+### Driven
+
+On 2026-12-24: "much better, almost good, but the car is basically a soap cube past 120 km/h". The log and a simulation of it showed three faults, fixed the same day:
+
+- **The Stallion had more grip at the front than at the rear** (`traction_bias` 0.55, more than the 6 % then given to the rear). One tap of a key left it sideways for seconds. 23 of the 210 stock handlings lean to the front this way.
+- **A key put the front wheels past their peak** within a tenth of a second (step 1's limit allowed 8° past the angle the grip needs).
+- **Counter-steering had the full lock**, which threw the car the other way.
+
+Step 1's limit is replaced. Above 15 m/s the front wheels follow the way the car is going, as a released steering wheel does, and the input adds a tyre slip angle of up to three quarters of the peak one, so a key cannot overdo it and letting go of the keys catches a slide. Below 5 m/s they go where the input puts them, with a blend between. The handbrake changes nothing about it.
+
+On the next drive: "the car can barely turn in city driving. Also the car leaning left and right on turning like GTA IV is gone, which was the main point of this". **The lean is the point of this work: check it on every change to grip or springs.** The first tuning had taken it from 9-15° in the log down to 4°. Changed to:
+
+- **Grip:** peak `22 * traction_multiplier` (was 16), a friction coefficient of 0.88 for the Stallion against 0.64. Burnout frames use 0.65 (was 0.47).
+- **Springs:** 1.5 Hz (was 1.8), `anti_roll` 0 (was 0.3).
+- **Steering:** the wheels go where the input puts them up to 43 km/h and follow the car from 108 km/h, with the blend between (was 18 to 54).
+
+In the simulator a held key now turns on less than 8 m at 43 km/h and leans 6 to 11°, both kept as a test.
 
 **Done when:** the user confirms the car slides progressively, can be caught with counter-steer, and holds still when parked. Compare the Uranus above 120 km/h with and without this: the stock tyre code is a suspect in its speed loss, but that is not proven.
 

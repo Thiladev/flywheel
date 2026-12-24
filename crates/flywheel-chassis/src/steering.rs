@@ -1,55 +1,56 @@
-//! How far the front wheels turn at a speed: not much past what the tyres can use.
+//! Steering for a driver with keys: at speed the front wheels follow the way the car is going,
+//! as a released steering wheel does, and the input adds to that the slip angle it asks of the
+//! tyres, up to about their most.
 
-/// Below this speed, m/s, the steering is left alone.
-const SLOW: f64 = 3.0;
-/// Past this slip angle of the rear axle, rad, the car counts as sliding.
-const SLIDING: f64 = 0.1;
+use crate::PEAK_SLIP;
+
+/// Below the first speed, m/s, the wheels go where the input puts them; above the second they
+/// follow the car; in between, some of each.
+const BLEND: (f64, f64) = (12.0, 30.0);
+/// The slip angle full input asks of the front tyres, in peak slips. At three quarters they
+/// give 96 % of their most.
+const FULL_INPUT: f64 = 0.75;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SteeringLimit {
-    pub wheelbase: f64,
-    /// From the centre of mass back to the rear axle, m.
-    pub rear_distance: f64,
+pub struct Steering {
+    /// The most the front wheels turn, rad.
+    pub lock: f64,
+    /// From the centre of mass forwards to the front axle, m.
+    pub front_distance: f64,
     /// The most the tyres give sideways, m/s².
     pub peak_acceleration: f64,
-    /// Lock allowed past the angle that uses it all, rad.
-    pub margin: f64,
 }
 
-/// How the car is moving, for [`SteeringLimit::limit`].
+/// How the centre of mass moves, for [`Steering::wheels`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Travel {
-    /// Of the centre of mass along the car's forward axis, m/s.
+    /// Along the car's forward axis, m/s.
     pub forward: f64,
     /// To the car's left, m/s.
     pub left: f64,
-    /// rad/s, positive turning left.
-    pub yaw_rate: f64,
-    pub handbrake: bool,
 }
 
-impl SteeringLimit {
-    /// `steer`, rad and positive to the left, as far as it is allowed. It is left alone at a
-    /// crawl or in reverse, with the handbrake on, and when it steers into a slide.
+impl Steering {
+    /// The front wheels' angle for the driver's `input`, both rad and positive to the left.
+    /// At a crawl and in reverse it is the input.
     #[must_use]
-    pub fn limit(&self, steer: f64, travel: Travel) -> f64 {
+    pub fn wheels(&self, input: f64, travel: Travel) -> f64 {
         let speed = travel.forward.hypot(travel.left);
-        // Written so that a NaN speed changes nothing.
-        let moving = speed >= SLOW && travel.forward > 0.0;
-        if !moving || travel.handbrake {
-            return steer;
+        // Written so that a NaN speed or a car without a lock changes nothing.
+        if !(speed > BLEND.0 && travel.forward > 0.0 && self.lock > 0.0) {
+            return input;
         }
-        // The rear wheels do not steer, so their sideways motion is the car's slide: a tail
-        // stepping out to the right in a left turn leaves them moving right of where they
-        // point, and counter-steering turns that way too.
-        let rear_left = travel.left - travel.yaw_rate * self.rear_distance;
-        let slip = rear_left.atan2(travel.forward);
-        if slip.abs() > SLIDING && slip * steer > 0.0 {
-            return steer;
-        }
-        let needed = self.peak_acceleration * self.wheelbase / (speed * speed);
-        let limit = needed.min(1.0).asin() + self.margin;
-        steer.clamp(-limit, limit)
+        let asked = (input / self.lock).clamp(-1.0, 1.0);
+        // The front axle turns into the corner ahead of the centre of mass, which takes this
+        // much off the tyres' slip once the car is turning.
+        let turning = self.front_distance * self.peak_acceleration / (speed * speed);
+        let slip = FULL_INPUT * PEAK_SLIP + turning;
+        let course = travel.left.atan2(travel.forward);
+        let followed = (course + asked * slip).clamp(-self.lock, self.lock);
+
+        let share = ((speed - BLEND.0) / (BLEND.1 - BLEND.0)).min(1.0);
+        let share = share * share * (3.0 - 2.0 * share);
+        input + (followed - input) * share
     }
 }
 
@@ -57,67 +58,64 @@ impl SteeringLimit {
 mod tests {
     use super::*;
 
-    const LIMIT: SteeringLimit = SteeringLimit {
-        wheelbase: 3.0,
-        rear_distance: 1.5,
-        peak_acceleration: 10.0,
-        margin: 0.14,
+    const STEERING: Steering = Steering {
+        lock: 0.61,
+        front_distance: 1.5,
+        peak_acceleration: 12.0,
     };
 
-    fn driving(speed: f64) -> Travel {
-        Travel {
-            forward: speed,
-            ..Travel::default()
-        }
+    fn driving(forward: f64, left: f64) -> Travel {
+        Travel { forward, left }
     }
 
     #[test]
-    fn the_lock_shrinks_with_speed_on_both_sides() {
-        let full = 0.61;
-        assert_eq!(LIMIT.limit(full, driving(8.0)), full);
-        let at_20 = LIMIT.limit(full, driving(20.0));
-        assert!((at_20 - (0.075_f64.asin() + 0.14)).abs() < 1e-12);
-        assert!(LIMIT.limit(full, driving(40.0)) < at_20);
-        assert_eq!(LIMIT.limit(-full, driving(20.0)), -at_20);
-        // Little enough is not touched.
-        assert_eq!(LIMIT.limit(0.05, driving(40.0)), 0.05);
+    fn a_key_asks_for_less_than_the_tyres_peak_at_speed() {
+        let full = STEERING.wheels(0.61, driving(34.0, 0.0));
+        assert!(full > 0.1 && full < PEAK_SLIP, "{full}");
+        assert_eq!(STEERING.wheels(-0.61, driving(34.0, 0.0)), -full);
+        // Half the input asks for half as much.
+        assert!((STEERING.wheels(0.305, driving(34.0, 0.0)) - full / 2.0).abs() < 1e-12);
     }
 
     #[test]
-    fn it_is_left_alone_at_a_crawl_in_reverse_and_with_the_handbrake() {
+    fn released_wheels_point_where_the_car_goes() {
+        // Sliding, with the car going to the right of where it points.
+        let wheels = STEERING.wheels(0.0, driving(30.0, -5.0));
+        assert!((wheels - (-5.0_f64).atan2(30.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn counter_steering_goes_a_little_past_the_slide_and_no_further() {
+        let slide = driving(30.0, -5.0);
+        let course = (-5.0_f64).atan2(30.0);
+        let against = STEERING.wheels(-0.61, slide);
+        assert!(
+            against < course && against > course - PEAK_SLIP,
+            "{against}"
+        );
+        // Steering into the slide leaves the wheels short of straight ahead.
+        assert!(STEERING.wheels(0.61, slide) < 0.0);
+    }
+
+    #[test]
+    fn it_is_the_input_at_a_crawl_and_in_reverse() {
         for travel in [
-            driving(2.0),
-            driving(-20.0),
-            Travel {
-                handbrake: true,
-                ..driving(20.0)
-            },
-            driving(f64::NAN),
+            driving(3.0, 1.0),
+            driving(-20.0, 0.0),
+            driving(f64::NAN, 0.0),
         ] {
-            assert_eq!(LIMIT.limit(0.61, travel), 0.61, "{travel:?}");
+            assert_eq!(STEERING.wheels(0.5, travel), 0.5, "{travel:?}");
         }
     }
 
     #[test]
-    fn counter_steering_a_slide_has_the_full_lock() {
-        // Turning left with the tail out to the right: velocity right of the heading.
-        let slide = Travel {
-            forward: 20.0,
-            left: -5.0,
-            yaw_rate: 0.5,
-            handbrake: false,
-        };
-        assert_eq!(LIMIT.limit(-0.61, slide), -0.61);
-        // Steering further into the turn does not.
-        assert!(LIMIT.limit(0.61, slide) < 0.3);
-        // A grip turn, rear wheels following, is not a slide.
-        let grip = Travel {
-            forward: 20.0,
-            left: 0.75,
-            yaw_rate: 0.5,
-            handbrake: false,
-        };
-        assert!(LIMIT.limit(0.61, grip) < 0.3);
-        assert!(LIMIT.limit(-0.61, grip) > -0.3);
+    fn it_takes_over_gradually() {
+        let at = |speed| STEERING.wheels(0.61, driving(speed, 0.0));
+        let mut before = at(12.0);
+        for tenth in 121..=400 {
+            let now = at(f64::from(tenth) / 10.0);
+            assert!((before - now).abs() < 0.02, "{tenth}: {before} {now}");
+            before = now;
+        }
     }
 }

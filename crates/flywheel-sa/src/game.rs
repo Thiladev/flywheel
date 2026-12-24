@@ -50,7 +50,9 @@ pub struct HandlingData {
     pub brake_deceleration: f32,
     /// `m_fBrakeBias`: the front's share of the braking.
     pub brake_bias: f32,
-    _pad3: [u8; 0xA4 - 0x9C],
+    _pad3: [u8; 0xA0 - 0x9C],
+    /// `m_fSteeringLock`: the most the front wheels turn, degrees.
+    pub steering_lock: f32,
     /// `m_fTractionLoss`: the share of the grip left when sliding.
     pub traction_loss: f32,
     /// `m_fTractionBias`: the front's share of the traction.
@@ -244,6 +246,7 @@ const _: () = {
     assert!(offset_of!(HandlingData, drag_mult) == 0x10);
     assert!(offset_of!(HandlingData, traction_multiplier) == 0x28);
     assert!(offset_of!(HandlingData, brake_bias) == 0x98);
+    assert!(offset_of!(HandlingData, steering_lock) == 0xA0);
     assert!(offset_of!(HandlingData, traction_loss) == 0xA4);
     assert!(offset_of!(HandlingData, traction_bias) == 0xA8);
     assert!(offset_of!(HandlingData, suspension_force) == 0xAC);

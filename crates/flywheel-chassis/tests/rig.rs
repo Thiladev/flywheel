@@ -1,12 +1,12 @@
 //! A car on a flat road, run in the order San Andreas runs one: gravity and turn damping for the
 //! whole frame, the suspension, the tyres' force, then the position. The tyres are either a
-//! given acceleration, for how the body moves on its springs, or the tyre model itself. The figures are the plan's,
-//! but for the lean: the static balance of the plan's formulas at 9 m/s² is 7.4°, a little past
-//! the 6.6 to 7.2° its prototype gave, and the tyres' force acting after the suspension adds to
-//! it at low frame rates.
+//! given acceleration, for how the body moves on its springs, or the tyre model itself, with the
+//! springs and grip the plugin gives a car. The lean is the static balance, 5.6° at 9 m/s², and
+//! what the tyres' force acting after the suspension adds at low frame rates.
 
 use flywheel_chassis::{
-    Axes, Body, Contact, Corner, Damper, Inertia, Spring, Suspension, Tyre, Vec3, step_tyres,
+    Axes, Body, Contact, Corner, Damper, Inertia, Spring, Steering, Suspension, Travel, Tyre, Vec3,
+    step_tyres,
 };
 
 const GRAVITY: f64 = 20.0;
@@ -41,7 +41,7 @@ fn line_top() -> f64 {
 impl Rig {
     fn new() -> Self {
         let (load, rest) = load_and_rest();
-        let spring = Spring::new(load, rest, TRAVEL, 1.3, GRAVITY);
+        let spring = Spring::new(load, rest, TRAVEL, 1.5, GRAVITY);
         let corner = Corner {
             spring,
             damper: Damper::new(&spring, GRAVITY, 0.25, 0.4),
@@ -183,7 +183,7 @@ fn it_leans_in_a_turn() {
         // To the left, so the right side goes down.
         rig.run(4.0, fps, (-9.0, 0.0));
         assert!(
-            (7.4..=8.3).contains(&rig.roll()),
+            (5.5..=7.0).contains(&rig.roll()),
             "{fps} fps: {}",
             rig.roll()
         );
@@ -196,7 +196,7 @@ fn it_dives_under_braking_and_squats_under_power() {
         let mut rig = Rig::new();
         rig.run(4.0, fps, (0.0, -9.0));
         assert!(
-            (-2.5..=-2.0).contains(&rig.pitch()),
+            (-2.1..=-1.4).contains(&rig.pitch()),
             "{fps} fps: {}",
             rig.pitch()
         );
@@ -332,28 +332,123 @@ fn grip_at_the_front_or_the_rear_sets_the_balance() {
     assert!(understeer < 0.95 * neutral, "{understeer} {neutral}");
 }
 
+/// The grip of the Stallion, 0.88 on average with the rear ahead of the front.
+const STALLION: (f64, f64) = (0.832, 0.928);
+/// About 122 km/h.
+const FAST: f64 = 34.0;
+
+impl Rig {
+    /// How far the car points away from the way it is going, degrees.
+    fn slide(&self) -> f64 {
+        let forward = self.body.axes.forward;
+        forward
+            .cross(self.body.velocity)
+            .z
+            .atan2(forward.dot(self.body.velocity))
+            .to_degrees()
+    }
+
+    /// Drive with the keys: each of `keys` holds one, 1 left or -1 right, for some seconds,
+    /// after which nothing is pressed until `seconds`. The engine holds the speed. Returns the
+    /// furthest the car slid.
+    fn keys(&mut self, fps: f64, keys: &[(f64, f64)], seconds: f64) -> f64 {
+        let steering = Steering {
+            lock: 0.61,
+            front_distance: 1.35,
+            peak_acceleration: 17.6,
+        };
+        let dt = 1.0 / fps;
+        let speed = self.speed();
+        // Where the game's ramp has got to, from -1 to 1.
+        let mut ramp: f64 = 0.0;
+        let mut furthest: f64 = 0.0;
+        for frame in 0..(seconds * fps) as u32 {
+            let mut start = 0.0;
+            let mut key = 0.0;
+            for &(length, pressed) in keys {
+                let time = f64::from(frame) * dt;
+                if time >= start && time < start + length {
+                    key = pressed;
+                }
+                start += length;
+            }
+            ramp += (key - ramp).clamp(-dt / 0.2, dt / 0.2);
+            let forward = self.body.axes.forward;
+            let travel = Travel {
+                forward: self.body.velocity.dot(forward),
+                left: self.body.velocity.dot(Vec3::UP.cross(forward)),
+            };
+            let driver = Driver {
+                steer: steering.wheels(steering.lock * ramp, travel),
+                drive: ((speed - self.speed()) * MASS).clamp(0.0, 2200.0) / 2.0,
+                brake: 0.0,
+            };
+            self.drive(dt, driver, STALLION);
+            furthest = furthest.max(self.slide().abs());
+        }
+        furthest
+    }
+}
+
 #[test]
 fn a_keyboard_driver_keeps_the_car() {
-    // Full throttle in a low gear, 5 m/s², with the wheel turned as far as the limit allows.
+    let cases: [(&str, &[(f64, f64)]); 4] = [
+        ("tap", &[(0.25, 1.0)]),
+        ("hold", &[(2.0, 1.0)]),
+        ("hold, then counter", &[(1.5, 1.0), (0.5, -1.0)]),
+        (
+            "slalom",
+            &[(0.6, 1.0), (0.6, -1.0), (0.6, 1.0), (0.6, -1.0)],
+        ),
+    ];
+    for fps in [30.0, 60.0] {
+        for speed in [12.0, 20.0, FAST, 45.0] {
+            for (name, keys) in cases {
+                let mut rig = Rig::new();
+                rig.body.velocity.y = speed;
+                let furthest = rig.keys(fps, keys, 7.0);
+                let (end, yaw) = (rig.slide(), rig.body.angular_velocity.z);
+                let case = format!("{fps} fps, {speed} m/s, {name}");
+                assert!(furthest < 12.0, "{case}: slid to {furthest}°");
+                assert!(end.abs() < 1.0, "{case}: still at {end}°");
+                assert!(yaw.abs() < 0.03, "{case}: still turning {yaw}");
+            }
+        }
+    }
+}
+
+#[test]
+fn it_turns_tightly_and_leans_over_in_town() {
+    // About 45 and 60 km/h with a key held: the radius, m, and the lean.
+    for (speed, widest) in [(12.0, 8.0), (16.0, 14.0)] {
+        let mut rig = Rig::new();
+        rig.body.velocity.y = speed;
+        rig.keys(60.0, &[(3.0, 1.0)], 3.0);
+        let radius = rig.speed() / rig.body.angular_velocity.z;
+        assert!(radius < widest, "{speed} m/s: {radius} m");
+        let lean = rig.roll().abs();
+        assert!((6.0..=11.0).contains(&lean), "{speed} m/s: {lean}°");
+    }
+}
+
+#[test]
+fn a_held_key_corners_near_the_grip_at_speed() {
+    let mut rig = Rig::new();
+    rig.body.velocity.y = FAST;
+    rig.keys(60.0, &[(3.0, 1.0)], 3.0);
+    let sideways = rig.body.angular_velocity.z * rig.speed();
+    assert!((13.0..=18.0).contains(&sideways), "{sideways} m/s²");
+}
+
+#[test]
+fn a_thrown_car_catches_itself_when_the_keys_are_let_go() {
     for fps in [30.0, 60.0] {
         let mut rig = Rig::new();
-        rig.body.velocity.y = 25.0;
-        let driver = Driver {
-            steer: 0.18,
-            drive: 4250.0,
-            brake: 0.0,
-        };
-        for _ in 0..(3.0 * fps) as u32 {
-            rig.drive(1.0 / fps, driver, (0.564, 0.636));
-        }
-        // How far the car points away from the way it is going.
-        let forward = rig.body.axes.forward;
-        let slip = forward
-            .cross(rig.body.velocity)
-            .z
-            .atan2(forward.dot(rig.body.velocity))
-            .to_degrees();
-        assert!(slip.abs() < 25.0, "{fps} fps: slid to {slip}°");
+        rig.body.velocity = Vec3::new(30.0 * 0.34, 30.0 * 0.94, 0.0);
+        rig.body.angular_velocity.z = 0.6;
+        rig.keys(fps, &[], 4.0);
+        let end = rig.slide();
+        assert!(end.abs() < 2.0, "{fps} fps: still at {end}°");
     }
 }
 

@@ -7,7 +7,7 @@ use crate::{Body, Vec3};
 /// The longest sub-step, s.
 const SUB_STEP: f64 = 0.001;
 /// The slip angle of most sideways grip, rad.
-const PEAK_SLIP: f64 = 8.0 * std::f64::consts::PI / 180.0;
+pub const PEAK_SLIP: f64 = 8.0 * std::f64::consts::PI / 180.0;
 /// How much the friction coefficient falls as the load rises, as a power of the load.
 const LOAD_SENSITIVITY: f64 = 0.15;
 /// The friction coefficient stays between these shares of the one at the static load.

@@ -3,7 +3,7 @@
 //! For a car the physics takes, the suspension hook moves the body on springs of its own in
 //! place of the original, and the wheel pair hook runs tyres of its own in place of that one:
 //! it holds the first axle's call and, on the second, does all four wheels together, with its
-//! own steering limit. A burnout frame goes to the original with less grip, its force's pitch
+//! own steering. A burnout frame goes to the original with less grip, its force's pitch
 //! and roll then put right. Every other car, and every frame the physics cannot do, goes to the
 //! originals as the game asked. The player's car is measured either way.
 
@@ -12,9 +12,7 @@ use std::{
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
-use flywheel_chassis::{
-    Axes, Body, Contact, Inertia, SteeringLimit, Travel, Tyre, Vec3, step_tyres,
-};
+use flywheel_chassis::{Axes, Body, Contact, Inertia, Steering, Travel, Tyre, Vec3, step_tyres};
 use retour::GenericDetour;
 
 use crate::{
@@ -101,7 +99,7 @@ struct Active {
     /// `m_fSteerAngle` before the stock limiter.
     steer: f32,
     tyre_scale: f32,
-    steering: SteeringLimit,
+    steering: Steering,
     mass: f64,
     inertia: Inertia,
     axes: Axes,
@@ -312,7 +310,7 @@ unsafe fn wheel_pair(car: *mut Automobile, mut call: PairCall) -> Action {
         // Below -100 the axle does not steer.
         if call.front != 0 && call.steer > -100.0 {
             // SAFETY: promised by the caller.
-            call.steer = unsafe { limit_steering(car, active) };
+            call.steer = unsafe { steer_front_wheels(car, active) };
         }
     }
     state().recorder.wheel_call(
@@ -652,22 +650,20 @@ unsafe fn plan(car: &Automobile, address: usize) -> Option<(Active, Body, [f64; 
     Some((active, body, loads))
 }
 
-/// The steering the front wheels get: the driver's, held to what the tyres can use. The
+/// The steering the front wheels get, from the driver's and the way the car is going. The
 /// drawn wheels get it too.
 ///
 /// # Safety
 /// `car` must be the live car the game is processing, with no reference to it held.
-unsafe fn limit_steering(car: *mut Automobile, active: &Active) -> f32 {
+unsafe fn steer_front_wheels(car: *mut Automobile, active: &Active) -> f32 {
     // SAFETY: promised by the caller.
     let vehicle = unsafe { &(*car).vehicle };
     let velocity = vector(vehicle.move_speed) * PER_SECOND;
     let travel = Travel {
         forward: velocity.dot(active.axes.forward),
         left: -velocity.dot(active.axes.right),
-        yaw_rate: vector(vehicle.turn_speed).dot(active.axes.up) * PER_SECOND,
-        handbrake: vehicle.handbrake_on(),
     };
-    let steer = active.steering.limit(f64::from(active.steer), travel) as f32;
+    let steer = active.steering.wheels(f64::from(active.steer), travel) as f32;
     // SAFETY: promised by the caller.
     unsafe { (*car).vehicle.steer_angle = steer };
     steer
@@ -821,6 +817,7 @@ unsafe fn stock(car: &Automobile) -> Result<Stock, String> {
         traction_bias: handling.traction_bias,
         traction_loss: handling.traction_loss,
         brake_bias: handling.brake_bias,
+        steering_lock: handling.steering_lock,
         drive_type: handling.transmission.drive_type,
         handling_flags: vehicle.handling_flags,
         lines,
