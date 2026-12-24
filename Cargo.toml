@@ -10,6 +10,7 @@ publish = false
 [workspace.dependencies]
 flywheel-audio = { path = "crates/flywheel-audio" }
 flywheel-camera = { path = "crates/flywheel-camera" }
+flywheel-chassis = { path = "crates/flywheel-chassis" }
 flywheel-drivetrain = { path = "crates/flywheel-drivetrain" }
 
 # The sound synthesis runs every sample on its own thread, so it is optimized even in debug builds.

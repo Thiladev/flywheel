@@ -42,11 +42,19 @@ pub struct HandlingData {
     pub mass: f32,
     _pad1: [u8; 0x10 - 0x8],
     pub drag_mult: f32,
-    _pad2: [u8; 0x2C - 0x14],
+    _pad2: [u8; 0x28 - 0x14],
+    /// `m_fTractionMultiplier`.
+    pub traction_multiplier: f32,
     pub transmission: Transmission,
     /// `m_fBrakeDeceleration`.
     pub brake_deceleration: f32,
-    _pad3: [u8; 0xE0 - 0x98],
+    _pad3: [u8; 0xAC - 0x98],
+    /// `m_fSuspensionForceLevel`.
+    pub suspension_force: f32,
+    _pad4: [u8; 0xC0 - 0xB0],
+    /// `m_fSuspensionBiasBetweenFrontAndRear`: the front's share of the spring force.
+    pub suspension_bias: f32,
+    _pad5: [u8; 0xE0 - 0xC4],
 }
 
 /// The start of a `CMatrix`.
@@ -71,22 +79,36 @@ pub struct Vehicle {
     _pad0: [u8; 0x22 - 0x18],
     /// `CEntity::m_nModelIndex`.
     pub model_index: i16,
-    _pad10: [u8; 0x44 - 0x24],
+    _pad10: [u8; 0x36 - 0x24],
+    /// `CEntity`'s type in the low 3 bits, and its status above them: 0 for the player's.
+    pub type_and_status: u8,
+    _pad14: [u8; 0x40 - 0x37],
+    /// `CPhysical`'s flag bits: gravity, infinite mass and so on.
+    pub physical_flags: u32,
     /// `CPhysical::m_vecMoveSpeed`, game units per time step.
     pub move_speed: [f32; 3],
-    _pad1: [u8; 0x58 - 0x50],
-    /// `CPhysical::m_vecTurnSpeed.z`: yaw rate.
-    pub turn_speed_z: f32,
-    _pad2: [u8; 0x94 - 0x5C],
+    /// `CPhysical::m_vecTurnSpeed`, radians per time step about the world axes; z is up.
+    pub turn_speed: [f32; 3],
+    _pad12: [u8; 0x8C - 0x5C],
+    /// `CPhysical::m_fMass`, kg.
+    pub mass: f32,
+    /// `CPhysical::m_fTurnMass`, the one moment of inertia, kg m².
+    pub turn_mass: f32,
     /// `CPhysical::m_fVelocityFrequency`.
     pub velocity_frequency: f32,
     /// `CPhysical::m_fAirResistance`. For a vehicle the game slows the speed by the factor
     /// `(1 - |speed| * air_resistance) ^ time_step` every frame (`CPhysical::ApplyAirResistance`).
     pub air_resistance: f32,
-    _pad3: [u8; 0x384 - 0x9C],
+    _pad13: [u8; 0xA4 - 0x9C],
+    /// `CPhysical::m_vecCentreOfMass`, in the vehicle's axes.
+    pub centre_of_mass: [f32; 3],
+    _pad3: [u8; 0x384 - 0xB0],
     /// `CVehicle::m_pHandlingData`.
     pub handling: *mut HandlingData,
-    _pad4: [u8; 0x428 - 0x388],
+    _pad4: [u8; 0x38C - 0x388],
+    /// `CVehicle`'s own copy of the handling flags.
+    pub handling_flags: u32,
+    _pad15: [u8; 0x428 - 0x390],
     /// The first byte of `CVehicle`'s flag bits: `bIsLawEnforcer`, `bIsAmbulanceOnDuty`,
     /// `bIsFireTruckOnDuty`, `bIsLocked`, `bEngineOn`, `bIsHandbrakeOn`, ... from bit 0.
     pub flags: u8,
@@ -107,6 +129,43 @@ pub struct Vehicle {
     _pad9: [u8; 0x590 - 0x4BC],
     /// `CVehicle::m_nVehicleType` (`eVehicleType`): 0 automobile, 9 bike, 5 boat, ...
     pub vehicle_type: u32,
+    /// `CVehicle::m_nVehicleSubType`, with the same values.
+    pub vehicle_sub_type: u32,
+}
+
+/// `CColPoint`: where something touches.
+#[repr(C)]
+pub struct ColPoint {
+    pub point: [f32; 3],
+    _pad0: [u8; 0x10 - 0xC],
+    pub normal: [f32; 3],
+    _pad1: [u8; 0x2C - 0x1C],
+}
+
+/// The start of `CAutomobile`, the vehicles with four sprung wheels. Every array of four is
+/// front left, rear left, front right, rear right.
+#[repr(C)]
+pub struct Automobile {
+    pub vehicle: Vehicle,
+    _pad0: [u8; 0x724 - size_of::<Vehicle>()],
+    /// `m_wheelColPoint`: where each wheel touches, in the world.
+    pub contacts: [ColPoint; 4],
+    /// `m_fWheelsSuspensionCompression`: 0 at the upper limit, 1 when fully extended or in
+    /// the air.
+    pub compression: [f32; 4],
+    _pad1: [u8; 0x878 - 0x7E4],
+    /// `m_aSuspensionSpringLength`, metres.
+    pub spring_length: [f32; 4],
+    /// `m_aSuspensionLineLength`, metres.
+    pub line_length: [f32; 4],
+    _pad2: [u8; 0x8E8 - 0x898],
+    /// `m_apWheelCollisionEntity`: the moving thing under each wheel, or null.
+    pub wheel_entity: [*const Vehicle; 4],
+    /// `m_vWheelCollisionPos`: where on it, from its position.
+    pub wheel_entity_position: [[f32; 3]; 4],
+    _pad3: [u8; 0x968 - 0x928],
+    /// `m_WheelStates`: 0 normal, 1 spinning, 2 skidding, 3 locked.
+    pub wheel_states: [i32; 4],
 }
 
 impl Vehicle {
@@ -149,6 +208,9 @@ const _: () = {
     assert!(size_of::<HandlingData>() == 0xE0);
     assert!(offset_of!(HandlingData, mass) == 0x4);
     assert!(offset_of!(HandlingData, drag_mult) == 0x10);
+    assert!(offset_of!(HandlingData, traction_multiplier) == 0x28);
+    assert!(offset_of!(HandlingData, suspension_force) == 0xAC);
+    assert!(offset_of!(HandlingData, suspension_bias) == 0xC0);
     assert!(offset_of!(HandlingData, transmission) == 0x2C);
     assert!(offset_of!(HandlingData, brake_deceleration) == 0x94);
 
@@ -157,9 +219,20 @@ const _: () = {
     assert!(offset_of!(Vehicle, matrix) == 0x14);
     assert!(offset_of!(Vehicle, move_speed) == 0x44);
     assert!(offset_of!(Vehicle, model_index) == 0x22);
-    assert!(offset_of!(Vehicle, turn_speed_z) == 0x58);
+    assert!(offset_of!(Vehicle, turn_speed) == 0x50);
+    assert!(offset_of!(Vehicle, type_and_status) == 0x36);
+    assert!(offset_of!(Vehicle, physical_flags) == 0x40);
+    assert!(offset_of!(Vehicle, mass) == 0x8C);
+    assert!(offset_of!(Vehicle, turn_mass) == 0x90);
+    assert!(offset_of!(Vehicle, handling_flags) == 0x38C);
+    assert!(size_of::<ColPoint>() == 0x2C);
+    assert!(offset_of!(ColPoint, normal) == 0x10);
+    assert!(offset_of!(Automobile, contacts) == 0x724);
+    assert!(offset_of!(Automobile, wheel_entity) == 0x8E8);
+    assert!(offset_of!(Automobile, wheel_entity_position) == 0x8F8);
     assert!(offset_of!(Vehicle, velocity_frequency) == 0x94);
     assert!(offset_of!(Vehicle, air_resistance) == 0x98);
+    assert!(offset_of!(Vehicle, centre_of_mass) == 0xA4);
     assert!(offset_of!(Vehicle, handling) == 0x384);
     assert!(offset_of!(Vehicle, flags) == 0x428);
     assert!(offset_of!(Vehicle, steer_angle) == 0x494);
@@ -168,4 +241,12 @@ const _: () = {
     assert!(offset_of!(Vehicle, current_gear) == 0x4B4);
     assert!(offset_of!(Vehicle, gear_change_count) == 0x4B8);
     assert!(offset_of!(Vehicle, vehicle_type) == 0x590);
+    assert!(offset_of!(Vehicle, vehicle_sub_type) == 0x594);
+    assert!(offset_of!(Matrix, up) == 0x20);
+
+    assert!(offset_of!(Automobile, vehicle) == 0);
+    assert!(offset_of!(Automobile, compression) == 0x7D4);
+    assert!(offset_of!(Automobile, spring_length) == 0x878);
+    assert!(offset_of!(Automobile, line_length) == 0x888);
+    assert!(offset_of!(Automobile, wheel_states) == 0x968);
 };

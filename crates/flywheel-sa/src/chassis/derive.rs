@@ -1,0 +1,367 @@
+//! What the stock handling and the model's suspension lines say about a car.
+//!
+//! The game's spring is linear from fully extended: each wheel pushes with
+//! `40 * mass * force_level * bias * x / spring_length` newtons, where `x` is the compression in
+//! metres and `bias` is the handling's for the front and one minus it for the rear.
+
+use std::{f32::consts::TAU, fmt};
+
+use flywheel_chassis::{Corner, Damper, Inertia, Spring, SteeringLimit, Suspension};
+
+use super::PhysicsSettings;
+
+/// The game's gravity, m/s²: 0.008 per time step².
+const GRAVITY: f32 = 20.0;
+/// The stock tyres' peak acceleration on a dry road per unit of traction multiplier, m/s²,
+/// derived from the game's code.
+const STOCK_GRIP: f32 = 45.0;
+/// The springs' bounce frequency, Hz, before the settings scale it.
+const FREQUENCY: f64 = 1.3;
+/// The dampers' ratios to critical, in compression and in rebound.
+const DAMPING: (f64, f64) = (0.25, 0.4);
+/// The rest compression allowed: at least this, m, and at most this share of the travel.
+const REST: (f64, f64) = (0.03, 0.8);
+/// The roll inertia, as a share of mass times track squared.
+const ROLL_INERTIA: f64 = 0.2;
+/// The tyres' peak acceleration aimed for, per unit of traction multiplier, m/s².
+const PEAK: f64 = 13.0;
+/// What the stock grip is scaled by to get there, from the measured stock grip.
+const GRIP_SCALE: f64 = 0.38;
+/// Lock allowed past the steering angle that uses all the grip, rad.
+const STEERING_MARGIN: f64 = 0.14;
+/// How far a suspension line's height may be from the line length the car says it has, metres.
+const LINE_TOLERANCE: f32 = 0.001;
+
+/// One wheel's collision line: where the suspension starts and the lowest point the wheel
+/// reaches, in the car's axes (x right, y forward, z up).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SuspensionLine {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+}
+
+/// What a car's physics comes from. The arrays are front left, rear left, front right, rear
+/// right.
+#[derive(Debug, Clone, Copy)]
+pub struct Stock {
+    pub mass: f32,
+    pub centre_of_mass: [f32; 3],
+    pub force_level: f32,
+    /// The front's share of the spring force.
+    pub bias: f32,
+    /// The game's one moment of inertia, kg m².
+    pub turn_mass: f32,
+    pub traction_multiplier: f32,
+    pub lines: [SuspensionLine; 4],
+    pub spring_length: [f32; 4],
+    pub line_length: [f32; 4],
+}
+
+/// One axle of a car at rest on flat ground.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Axle {
+    /// The weight on each of its wheels, N.
+    pub load: f32,
+    /// The stock spring's compression under that load, metres.
+    pub rest: f32,
+    /// How fast the stock spring bounces that load, Hz.
+    pub frequency: f32,
+    pub track: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Geometry {
+    pub front: Axle,
+    pub rear: Axle,
+    pub wheelbase: f32,
+    /// The stock tyres' peak acceleration on a dry road, m/s².
+    pub stock_grip: f32,
+}
+
+/// What the physics runs a car with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Setup {
+    pub suspension: Suspension,
+    pub inertia: Inertia,
+    pub steering: SteeringLimit,
+    /// What the game's tyre forces are multiplied by.
+    pub tyre_scale: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DeriveError {
+    /// The suspension lines are not the ones this car uses.
+    Lines {
+        wheel: usize,
+        height: f32,
+        length: f32,
+    },
+    /// A value the numbers cannot be worked out from.
+    Unusable(&'static str),
+}
+
+impl fmt::Display for DeriveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Lines {
+                wheel,
+                height,
+                length,
+            } => write!(
+                f,
+                "collision line check failed: wheel {wheel} is {height:.4} m high, the car says {length:.4} m"
+            ),
+            Self::Unusable(what) => write!(f, "unusable {what}"),
+        }
+    }
+}
+
+impl Stock {
+    /// Whether the lines read from the model are the ones the car's suspension uses.
+    pub fn check_lines(&self) -> Result<(), DeriveError> {
+        for (wheel, (line, &length)) in self.lines.iter().zip(&self.line_length).enumerate() {
+            let height = line.start[2] - line.end[2];
+            let error = (height - length).abs();
+            if error.is_nan() || error > LINE_TOLERANCE {
+                return Err(DeriveError::Lines {
+                    wheel,
+                    height,
+                    length,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The stock ride height on softer springs, with an inertia of its own in roll and less
+    /// grip. `gravity` is the game's, m/s².
+    pub fn setup(&self, settings: &PhysicsSettings, gravity: f64) -> Result<Setup, DeriveError> {
+        let geometry = self.geometry()?;
+        let corner = |axle: Axle, wheel: usize| {
+            let travel = f64::from(self.spring_length[wheel]);
+            let rest = f64::from(axle.rest).max(REST.0).min(REST.1 * travel);
+            let spring = Spring::new(
+                f64::from(axle.load),
+                rest,
+                travel,
+                FREQUENCY * settings.stiffness,
+                gravity,
+            );
+            Corner {
+                spring,
+                damper: Damper::new(
+                    &spring,
+                    gravity,
+                    DAMPING.0 * settings.damping,
+                    DAMPING.1 * settings.damping,
+                ),
+            }
+        };
+        let turn_mass = f64::from(self.turn_mass);
+        let track = f64::from(geometry.front.track + geometry.rear.track) / 2.0;
+        let roll = ROLL_INERTIA * f64::from(self.mass) * track * track;
+        let peak = PEAK * f64::from(self.traction_multiplier) * settings.grip;
+        let usable = |value: f64| value.is_finite() && value > 0.0;
+        if !usable(turn_mass) {
+            return Err(DeriveError::Unusable("turn mass"));
+        }
+        if !usable(peak) || !usable(gravity) {
+            return Err(DeriveError::Unusable("grip or gravity"));
+        }
+        let (front, rear) = (geometry.front, geometry.rear);
+        Ok(Setup {
+            suspension: Suspension {
+                corners: [
+                    corner(front, 0),
+                    corner(rear, 1),
+                    corner(front, 2),
+                    corner(rear, 3),
+                ],
+                anti_roll: settings.anti_roll,
+            },
+            inertia: Inertia {
+                pitch: turn_mass,
+                roll,
+                yaw: turn_mass,
+            },
+            steering: SteeringLimit {
+                wheelbase: f64::from(geometry.wheelbase),
+                rear_distance: f64::from(
+                    self.centre_of_mass[1]
+                        - (self.lines[1].start[1] + self.lines[3].start[1]) / 2.0,
+                ),
+                peak_acceleration: peak,
+                margin: STEERING_MARGIN,
+            },
+            tyre_scale: (GRIP_SCALE * settings.grip) as f32,
+        })
+    }
+
+    pub fn geometry(&self) -> Result<Geometry, DeriveError> {
+        self.check_lines()?;
+        let positive = |value: f32, what| {
+            if value.is_finite() && value > 0.0 {
+                Ok(value)
+            } else {
+                Err(DeriveError::Unusable(what))
+            }
+        };
+        let mass = positive(self.mass, "mass")?;
+        let force_level = positive(self.force_level, "suspension force")?;
+
+        let [front_left, rear_left, front_right, rear_right] = self.lines.map(|line| line.start);
+        let front_y = (front_left[1] + front_right[1]) / 2.0;
+        let rear_y = (rear_left[1] + rear_right[1]) / 2.0;
+        let wheelbase = positive(front_y - rear_y, "wheelbase")?;
+        let front_share = positive(
+            (self.centre_of_mass[1] - rear_y) / wheelbase,
+            "centre of mass",
+        )?;
+
+        let axle = |share: f32, bias: f32, wheel: usize, track: f32| {
+            let spring = positive(self.spring_length[wheel], "spring length")?;
+            let bias = positive(bias, "suspension bias")?;
+            let load = mass * GRAVITY * positive(share, "centre of mass")? / 2.0;
+            let stiffness = 40.0 * mass * force_level * bias / spring;
+            Ok(Axle {
+                load,
+                rest: load / stiffness,
+                frequency: (stiffness / (load / GRAVITY)).sqrt() / TAU,
+                track: positive(track, "track")?,
+            })
+        };
+        Ok(Geometry {
+            front: axle(front_share, self.bias, 0, front_right[0] - front_left[0])?,
+            rear: axle(
+                1.0 - front_share,
+                1.0 - self.bias,
+                1,
+                rear_right[0] - rear_left[0],
+            )?,
+            wheelbase,
+            stock_grip: STOCK_GRIP * self.traction_multiplier,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stock() -> Stock {
+        let line = |x, y| SuspensionLine {
+            start: [x, y, 0.0],
+            end: [x, y, -0.8],
+        };
+        Stock {
+            mass: 1700.0,
+            centre_of_mass: [0.0, 0.0, -0.1],
+            force_level: 1.3,
+            bias: 0.5,
+            turn_mass: 4000.0,
+            traction_multiplier: 0.7,
+            lines: [
+                line(-0.75, 1.35),
+                line(-0.75, -1.35),
+                line(0.75, 1.35),
+                line(0.75, -1.35),
+            ],
+            spring_length: [0.5; 4],
+            line_length: [0.8; 4],
+        }
+    }
+
+    fn close(value: f32, expected: f32) {
+        assert!(
+            (value - expected).abs() < expected.abs() * 1e-3 + 1e-6,
+            "{value} is not {expected}"
+        );
+    }
+
+    #[test]
+    fn a_balanced_car_rests_at_a_quarter_of_the_spring_over_the_force_level() {
+        let geometry = stock().geometry().unwrap();
+        for axle in [geometry.front, geometry.rear] {
+            close(axle.load, 1700.0 * 20.0 / 4.0);
+            close(axle.rest, 0.5 / (4.0 * 1.3));
+            close(axle.frequency, (80.0_f32 * 1.3 / 0.5).sqrt() / TAU);
+            close(axle.track, 1.5);
+        }
+        close(geometry.wheelbase, 2.7);
+        close(geometry.stock_grip, 31.5);
+    }
+
+    #[test]
+    fn the_axle_nearer_the_centre_of_mass_carries_more() {
+        let mut stock = stock();
+        stock.centre_of_mass[1] = 0.27;
+        let geometry = stock.geometry().unwrap();
+        close(geometry.front.load, 1700.0 * 10.0 * 0.6);
+        close(geometry.rear.load, 1700.0 * 10.0 * 0.4);
+        // With an even spring bias, the loaded end sits lower and bounces slower.
+        assert!(geometry.front.rest > geometry.rear.rest);
+        assert!(geometry.front.frequency < geometry.rear.frequency);
+    }
+
+    #[test]
+    fn lines_that_do_not_match_the_car_are_refused() {
+        let mut stock = stock();
+        stock.lines[2].end[2] = -0.81;
+        assert!(matches!(
+            stock.geometry(),
+            Err(DeriveError::Lines { wheel: 2, .. })
+        ));
+        stock.lines[2].end[2] = f32::NAN;
+        assert!(stock.check_lines().is_err());
+    }
+
+    #[test]
+    fn the_setup_keeps_the_ride_height_and_scales_with_the_settings() {
+        let stock = stock();
+        let setup = stock.setup(&PhysicsSettings::default(), 20.0).unwrap();
+        for corner in setup.suspension.corners {
+            assert!((corner.spring.load() - 8500.0).abs() < 0.1);
+            assert!((corner.spring.rest() - 0.5 / 5.2).abs() < 1e-6);
+        }
+        assert_eq!(setup.inertia.pitch, 4000.0);
+        assert!((setup.inertia.roll - 0.2 * 1700.0 * 2.25).abs() < 0.1);
+        assert!((setup.steering.peak_acceleration - 9.1).abs() < 1e-4);
+        assert!((setup.steering.rear_distance - 1.35).abs() < 1e-6);
+        assert!((setup.tyre_scale - 0.38).abs() < 1e-6);
+
+        let harder = PhysicsSettings {
+            grip: 1.5,
+            stiffness: 1.5,
+            anti_roll: 0.5,
+            ..PhysicsSettings::default()
+        };
+        let other = stock.setup(&harder, 20.0).unwrap();
+        assert!((other.tyre_scale - 0.57).abs() < 1e-6);
+        assert!(
+            other.suspension.corners[0].spring.rate() > setup.suspension.corners[0].spring.rate()
+        );
+        assert_eq!(other.suspension.anti_roll, 0.5);
+    }
+
+    #[test]
+    fn a_car_without_a_turn_mass_gets_no_setup() {
+        let mut stock = stock();
+        stock.turn_mass = 0.0;
+        assert!(stock.setup(&PhysicsSettings::default(), 20.0).is_err());
+    }
+
+    #[test]
+    fn unusable_handling_is_refused() {
+        for broken in [
+            |s: &mut Stock| s.mass = 0.0,
+            |s: &mut Stock| s.force_level = f32::NAN,
+            |s: &mut Stock| s.bias = 1.0,
+            |s: &mut Stock| s.centre_of_mass[1] = 2.0,
+            |s: &mut Stock| s.spring_length = [0.0; 4],
+        ] {
+            let mut stock = stock();
+            broken(&mut stock);
+            assert!(matches!(stock.geometry(), Err(DeriveError::Unusable(_))));
+        }
+    }
+}

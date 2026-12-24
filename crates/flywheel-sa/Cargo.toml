@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 flywheel-audio.workspace = true
 flywheel-camera.workspace = true
+flywheel-chassis.workspace = true
 flywheel-drivetrain = { workspace = true, features = ["config"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 

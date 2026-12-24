@@ -591,6 +591,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "flywheel-chassis"
+version = "0.1.0"
+
+[[package]]
 name = "flywheel-drivetrain"
 version = "0.1.0"
 dependencies = [
@@ -604,6 +608,7 @@ version = "0.1.0"
 dependencies = [
  "flywheel-audio",
  "flywheel-camera",
+ "flywheel-chassis",
  "flywheel-drivetrain",
  "retour",
  "toml",

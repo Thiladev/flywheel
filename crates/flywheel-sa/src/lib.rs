@@ -27,6 +27,9 @@ pub mod sound_settings;
 // The HUD, drawn on a canvas the plugin and the preview example provide.
 pub mod hud;
 
+// The vehicle physics' side that needs no game, tested on any host.
+pub mod chassis;
+
 // The logic of phase 4, tested on any host; only the Windows plugin uses it.
 pub mod derive;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -45,6 +48,8 @@ mod api;
 mod audio;
 #[cfg(all(windows, target_pointer_width = "32"))]
 mod camera_hook;
+#[cfg(all(windows, target_pointer_width = "32"))]
+mod chassis_hook;
 #[cfg(all(windows, target_pointer_width = "32"))]
 mod devices;
 #[cfg(all(windows, target_pointer_width = "32"))]

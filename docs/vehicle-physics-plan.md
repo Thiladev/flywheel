@@ -139,7 +139,7 @@ Add `offset_of!` assertions for every field, as `game.rs` does.
 - **Spring force** per wheel, in newtons: `40 * mass * force_level * bias * (1 - c)`, with `bias` for the front and `1 - bias` for the rear. So the stock spring is linear and starts from zero.
 - **It is stiff.** Derived bounce frequencies: Admiral 2.1 Hz, Sabre 2.3, Infernus 2.6. Real road cars are about 1.0 to 1.5.
 - **Roll is hidden twice.** Pitch, roll and yaw share one inertia, about five times too high for roll, and `ProcessWheel` applies only part of the true turning moment.
-- **Grip is about 3 g.** Derived, not measured: peak acceleration of all four tyres on a dry road is `45 * traction_multiplier` m/s², so 31 for the Sabre.
+- **Grip is about 3 g.** Derived, not measured: peak acceleration of all four tyres on a dry road is `45 * traction_multiplier` m/s², so 31 for the Sabre. Measured in step 0, it is about three quarters of that.
 - **Grip is a clamp, not a curve.** Sideways speed is cancelled outright up to the limit.
 
 **Consequence: grip and suspension must change together.** In a throwaway prototype of the step 1 formulas, a Sabre-like car stayed upright at 20 m/s² of cornering and rolled over at 25. With honest roll and stock grip, cars will tip over.
@@ -171,6 +171,16 @@ Log, prefixed `chassis`: speed, steering before and after the limiter, lateral a
 **Ask the user** to drive the Sabre: a hard launch, full braking from 100 km/h, a steady circle at about 60 km/h, a slalom, a kerb and a jump.
 
 **Done when:** the game runs normally with both hooks, the collision line check passes, resting compression matches `spring_length / (4 * force_level)` within 10 %, and peak cornering and braking are written into this file next to the derived 31 m/s². If they disagree, correct the grip scale in step 1 before going on.
+
+### Results
+
+Done on 2026-12-24, driving a Stallion (model 439, traction multiplier 0.8), not the Sabre.
+
+- Both hooks ran with no errors, and the collision line check passed.
+- **Resting compression matches:** 0.103 m front and 0.106 m rear, the same as predicted. Taken from steady, level driving: there are no samples of a fully parked car.
+- **Grip is lower than derived.** Derived 36 m/s². With all four wheels sliding, the peak was about 27 (90th percentile). Cornering with the front wheels sliding reached 23, and straight braking 23 to 28 with only the rear wheels locked. So stock grip is about `34 * traction_multiplier`, and step 1's grip scale is corrected from 0.29 to 0.38.
+- **The stock steering limiter does nothing below about 60 km/h:** full input is 35° of lock there, 13° at 80 to 100 km/h and 8° above.
+- **The car loses a lot of speed in hard turns.** At about 42 km/h and 35° of lock, with the front wheels skidding, it lost a median 7.5 m/s² compared with driving straight, at full throttle. The front tyres' cornering force times `tan(steer)`, halved, predicts 6.1, so most of the loss is that force pointing backwards through the turned wheels. Step 1's lower grip and steering limit should cut it to roughly 2 m/s² (estimated, not measured).
 
 ## Step 1: Suspension and body motion
 
@@ -212,7 +222,7 @@ The ground's velocity comes from `CPhysical::GetSpeed` on the entity under the w
 
 ### Wheel pair hook
 
-1. Call the original with `traction` and `brake` both multiplied by `0.29 * grip`. That targets a peak of `13 * traction_multiplier` m/s², about 9 for the Sabre. Leave `acceleration` alone.
+1. Call the original with `traction` and `brake` both multiplied by `0.38 * grip`. That targets a peak of `13 * traction_multiplier` m/s², about 9 for the Sabre (scale from step 0's measured grip). Leave `acceleration` alone.
 2. Before the front call, replace the steering when `steer > -100`: take the angle saved before the stock limiter, limit it to `asin(min(1, a_peak * wheelbase / v²)) + 0.14` rad, and also write it to `m_fSteerAngle` so the drawn wheels match. Do not limit it below 3 m/s, with the handbrake on, or when steering into a slide.
 3. Correct the moment. With `Δv` and `Δω` the changes the original made, and `r` the up component only of the mean arm of that axle's grounded wheels, take `T = r × (mass * Δv)`. Replace the pitch part of `Δω` with `T·right / I_pitch` and the roll part with `T·forward / I_roll`. Keep the yaw part.
 
@@ -228,6 +238,15 @@ On Linux, in a small rig that copies the game's order (gravity, 0.99 turn dampin
 - After a 1 m drop and after a 12 cm bump it returns to rest and stays finite at every frame rate.
 - It stays upright at 15 m/s² sideways.
 - Also: the spring is continuous and always rises, carries `W` at `x0`, never pulls; NaN and huge inputs give finite outputs; left and right are mirror images.
+
+### Built
+
+On 2026-12-24, for the Sabre and the Stallion (`models = [475, 439]`), waiting for a test drive.
+
+- The simulated lean at 9 m/s² is 7.4° in static balance, a little more than the prototype's 6.6 to 7.2°. The forces from the tyres act after the suspension, which adds to it at low frame rates: 8.1° at 30 fps, 7.7° at 60. The tests expect these.
+- A car the game holds still (physics flags `0x10` to `0x80`, or no gravity) also keeps the original functions.
+- The steering counts as "into a slide" when the rear axle's slip angle passes 0.1 rad and the steering points the same way.
+- The log line has a `springs` entry: each wheel's load in newtons, or `stock` when the game ran the suspension.
 
 **Done when:** the user has driven it and confirmed the Sabre visibly leans, dives and squats, settles without bouncing, sits still when parked, does not tip over in normal driving, and is exactly stock with F9 or with `enabled = false`.
 

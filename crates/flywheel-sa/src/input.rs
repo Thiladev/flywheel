@@ -368,6 +368,20 @@ shake = 1.0
 [sound]
 # Where the engine is heard from: "outside", "engine-bay" or "cabin".
 mic = "outside"
+
+[physics]
+# Experimental: softer suspension of its own, so the car leans, dives and squats, with less grip
+# and less steering lock at speed. With false, or with Flywheel switched off (F9), the game's
+# own physics runs.
+enabled = false
+# The model numbers it applies to (475 is the Sabre, 439 the Stallion); [] for every car it can.
+models = [475, 439]
+# Scale the tyre grip (0.3 to 3), the springs' bounce (0.5 to 2) and the dampers (0 to 3), and
+# add anti-roll bars (0 to 2, as a share of the springs' own roll stiffness).
+grip = 1.0
+stiffness = 1.0
+damping = 1.0
+anti_roll = 0.0
 "##;
 
 impl Default for Bindings {
@@ -412,8 +426,8 @@ impl Bindings {
             }
         };
         for (key, value) in &table {
-            // `[hud]`, `[camera]` and `[sound]` are read by their own settings.
-            if key == "hud" || key == "camera" || key == "sound" {
+            // `[hud]`, `[camera]`, `[sound]` and `[physics]` are read by their own settings.
+            if ["hud", "camera", "sound", "physics"].contains(&key.as_str()) {
                 continue;
             }
             if key != "input" {
@@ -778,6 +792,10 @@ mod tests {
         assert_eq!(bindings.sources(Action::Toggle), [Source::Key(0x78)]);
         assert!(bindings.sources(Action::Gear(3)).is_empty());
         assert_eq!(bindings, Bindings::default());
+
+        let (physics, warnings) = crate::chassis::PhysicsSettings::parse(DEFAULT_CONFIG);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(physics, crate::chassis::PhysicsSettings::default());
     }
 
     #[test]

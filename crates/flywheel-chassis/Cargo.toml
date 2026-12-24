@@ -1,0 +1,8 @@
+[package]
+name = "flywheel-chassis"
+description = "Game-agnostic body and suspension simulation of a four-wheeled car."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]

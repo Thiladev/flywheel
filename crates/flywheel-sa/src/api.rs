@@ -73,6 +73,37 @@ pub fn extra_air_resistance() -> f32 {
     }
 }
 
+/// The game's gravity, metres per 1/50 s per 1/50 s: 0.008 unless something changes it.
+pub fn gravity() -> f32 {
+    // SAFETY: a float constant in the exe's data.
+    unsafe { ptr::read_volatile(0x863984 as *const f32) }
+}
+
+/// `CPhysical::GetSpeed`: how the point of `entity` at `from_position`, from its position,
+/// moves, game units per time step.
+///
+/// # Safety
+/// `entity` must be a live `CPhysical`.
+pub unsafe fn speed_at(entity: *const Vehicle, from_position: [f32; 3]) -> [f32; 3] {
+    const GET_SPEED: usize = 0x542CE0;
+    type GetSpeed = unsafe extern "fastcall" fn(
+        *const Vehicle,
+        usize,
+        *mut [f32; 3],
+        f32,
+        f32,
+        f32,
+    ) -> *mut [f32; 3];
+    let mut speed = [0.0; 3];
+    let [x, y, z] = from_position;
+    // SAFETY: thiscall returning a `CVector` through its first stack argument, which is
+    // fastcall with an unused EDX; the caller promises the entity.
+    unsafe {
+        function::<GetSpeed>(GET_SPEED)(entity, 0, &mut speed, x, y, z);
+    }
+    speed
+}
+
 /// `CTimer::ms_fTimeStep`: frame time in 1/50 s units.
 pub fn time_step() -> f32 {
     // SAFETY: a float global in the exe's data.

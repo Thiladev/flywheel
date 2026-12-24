@@ -52,6 +52,10 @@ fn attach() {
         Ok(()) => tracing::info!("audio hooks installed"),
         Err(e) => tracing::error!("installing audio hooks failed: {e}"),
     }
+    match crate::chassis_hook::install() {
+        Ok(()) => tracing::info!("chassis hooks installed"),
+        Err(e) => tracing::error!("installing chassis hooks failed: {e}"),
+    }
 }
 
 /// Identify the game from its exe, or `None` if this isn't a supported 1.0 US exe.

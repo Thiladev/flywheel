@@ -18,6 +18,7 @@ use crate::{
     api,
     camera::CameraSettings,
     camera_hook,
+    chassis::PhysicsSettings,
     derive::{UNITS_TO_MS, class_for_vehicle_type},
     devices::Devices,
     game::{Transmission, Vehicle},
@@ -100,6 +101,7 @@ struct Input {
     hud: HudSettings,
     camera: CameraSettings,
     sound: SoundSettings,
+    physics: PhysicsSettings,
 }
 
 impl Input {
@@ -129,11 +131,13 @@ impl Input {
         let (hud, hud_warnings) = HudSettings::parse(&text);
         let (camera, camera_warnings) = CameraSettings::parse(&text);
         let (sound, sound_warnings) = SoundSettings::parse(&text);
+        let (physics, physics_warnings) = PhysicsSettings::parse(&text);
         for warning in warnings
             .into_iter()
             .chain(hud_warnings)
             .chain(camera_warnings)
             .chain(sound_warnings)
+            .chain(physics_warnings)
         {
             tracing::warn!("{CONFIG_FILE}: {warning}");
         }
@@ -155,6 +159,7 @@ impl Input {
             hud,
             camera,
             sound,
+            physics,
         }
     }
 }
@@ -232,6 +237,13 @@ pub(crate) fn camera_scene() -> Option<CameraScene> {
         car,
         cues: active.session.cues()?,
     })
+}
+
+/// The `[physics]` settings, if Flywheel is on and they apply to the car of `model`.
+pub(crate) fn physics_settings(model: i16) -> Option<PhysicsSettings> {
+    let flywheel = flywheel();
+    let physics = &flywheel.input.as_ref()?.physics;
+    (flywheel.enabled && physics.applies_to(model)).then(|| physics.clone())
 }
 
 /// Install the hooks. Call once, from the game's address space.
@@ -474,7 +486,7 @@ fn observe(
             gear: *gear,
             gear_change_count: *gear_change_count,
             steer: (*car).steer_angle,
-            yaw_rate: (*car).turn_speed_z,
+            yaw_rate: (*car).turn_speed[2],
             handbrake: (*car).handbrake_on(),
             velocity,
             returned,
