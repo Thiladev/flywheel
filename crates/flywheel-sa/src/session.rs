@@ -1139,6 +1139,35 @@ mod tests {
     }
 
     #[test]
+    fn on_a_slope_a_stalled_engine_in_gear_holds_the_car_and_nothing_else_does() {
+        // 10 % uphill: 2 m/s² backwards, against nothing but what the session returns.
+        let gravity = (2.0 * DT / UNITS_TO_MS) as f32;
+        let metres_after = |world: &mut World, seconds: f64| {
+            let mut moved = 0.0;
+            for _ in 0..(seconds / DT).round() as usize {
+                world.velocity -= gravity;
+                world.frame();
+                moved += world.kmh() / 3.6 * DT;
+            }
+            moved
+        };
+
+        // Let go of the clutch at a standstill: the engine stalls and stays in gear.
+        let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
+        world.select(Gear::Forward(1));
+        world.velocity = 0.0;
+        metres_after(&mut world, 2.0);
+        assert!(!world.session.output().engine_running);
+        let moved = metres_after(&mut world, 20.0);
+        assert!((-0.2..=0.0).contains(&moved), "{moved} m");
+
+        // With the clutch held it is free.
+        world.controls.clutch = true;
+        let moved = metres_after(&mut world, 5.0);
+        assert!(moved < -10.0, "{moved} m");
+    }
+
+    #[test]
     fn a_stalled_engine_dies_away_to_silence() {
         let mut world = World::new(&broadway(), VehicleClass::Car, 0.0);
         world.select(Gear::Forward(1));

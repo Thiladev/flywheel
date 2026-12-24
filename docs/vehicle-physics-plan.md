@@ -162,7 +162,7 @@ The game folder may already have a `FlywheelSA.toml`, which is not rewritten. Te
 
 The physics runs only when Flywheel is on (F9), `enabled` is true, the car is the player's, its model is allowed and it is **supported**: type 0 and sub type 0, status 0, no hydraulics (handling flag `0x20000`), and not one of 432 (Rhino), 441 and 564 (RC), 539 (Vortex). Otherwise the original functions run.
 
-## Step 0: Measure
+## Step 0: Measure (done)
 
 Add both hooks as pure pass-through, with a log line for the player's car every 5 frames.
 
@@ -182,7 +182,7 @@ Done on 2026-12-24, driving a Stallion (model 439, traction multiplier 0.8), not
 - **The stock steering limiter does nothing below about 60 km/h:** full input is 35° of lock there, 13° at 80 to 100 km/h and 8° above.
 - **The car loses a lot of speed in hard turns.** At about 42 km/h and 35° of lock, with the front wheels skidding, it lost a median 7.5 m/s² compared with driving straight, at full throttle. The front tyres' cornering force times `tan(steer)`, halved, predicts 6.1, so most of the loss is that force pointing backwards through the turned wheels. Step 1's lower grip and steering limit should cut it to roughly 2 m/s² (estimated, not measured).
 
-## Step 1: Suspension and body motion
+## Step 1: Suspension and body motion (done)
 
 Stock tyres stay, with reduced grip. **This step decides whether the project continues.**
 
@@ -256,7 +256,9 @@ On 2026-12-24 the user drove the Stallion: "for a first implementation it's real
 
 **Stop here.** Tune `hz`, ζ, `grip` and `anti_roll` with the user. If it still feels wrong because motions are too fast, the next thing to try is reducing gravity for the player's car while it is on its wheels, by scaling `g` in the sub-steps and the matching push-back. That changes jumps, so ask first. If no tuning feels right, the project ends here and the drivetrain is untouched.
 
-## Step 2: Tyres
+## Step 2: Tyres (done)
+
+**Status: done.** Marked done by the user on 2026-12-24 ("this will do for now") after several rounds in the game; the steering delay described last under *Driven* went in just before. Not checked off one by one: holding still when parked, and the Uranus comparison above 120 km/h (it is not in the default `models`). Burnouts still run the original tyre code until step 3.
 
 Replace the original wheel pair function for supported cars.
 
@@ -279,9 +281,11 @@ On 2026-12-24, waiting for a test drive. Where it differs from the list above:
 
 - **The second call does all four wheels**, the first only holds its arguments. Both steering angles are then known, whichever axle the game processes first. If the tyre step fails, both calls go to the original.
 - **One grip for both directions.** Instead of serving drive or brake first, a tyre asked for more than it has gives both ways in proportion. With throttle and brake on keys, serving them first left no sideways grip and the simulated car spun.
-- **The front lets go first.** Front and rear differ by 8 % each way at an even `traction_bias`, half of the handling's bias counts, and the rear stays 5 to 12 % over the mean.
+- **The front lets go first.** At an even `traction_bias` front grip is 4 % under the mean and rear 4 % over, the handling's bias shifts that by 0.4 of itself, and it stays between 1 and 6 %.
 - **Peak grip** is `16 * traction_multiplier / 20 * grip`.
-- The game's cheat and mode changes to traction are kept (the ratio of the `traction` argument to stock), as are its rear tyre temperature, its coasting brake with the pedal released, and rear wheels that steer.
+- The game's cheat and mode changes to traction are kept (the ratio of the `traction` argument to stock), as are its rear tyre temperature and rear wheels that steer. Its brake on released pedals is not: it held the car on a slope with nothing holding it, so only the pedal, the handbrake and what the drivetrain gives back slow the car.
+- **Stopped means stopped sideways.** Below 0.5 m/s a tyre holds with all its grip, so a car stopped across a slope does not creep (it did, by 3 cm a minute at 60 fps). Along the slope it rolls unless braked.
+- **The engine stays on the wheels under braking.** The game drops the thrust while the brake is on; here the brake works against it, so engine braking adds to the brake.
 - A burnout frame runs the original with step 1's grip scale and turn correction.
 - The log line now has `slide`: the angle between where the car points and where it goes.
 - Not done here: tyre temperature from burnouts only decays (the burnout itself is the original's), and a burst tyre keeps its lower grip but loses the stock's random sideways tug.
@@ -303,6 +307,10 @@ On the next drive: "the car can barely turn in city driving. Also the car leanin
 - **Steering:** the wheels go where the input puts them up to 43 km/h and follow the car from 108 km/h, with the blend between (was 18 to 54).
 
 In the simulator a held key now turns on less than 8 m at 43 km/h and leans 6 to 11°, both kept as a test.
+
+On the drive after: "now you genuinely cannot lose control at high speed, which makes the driving less engaging". **Losing it has to stay possible: check it along with the lean.** The rear had 5.5 % over the mean on the Stallion and a key stopped at three quarters of the front's peak slip. Now the rear has 2 % over and a key goes to 1.1 peak slips. In the simulator at 122 km/h a tap or a held key stays tidy, braking in a turn or a dab of handbrake moves the tail 15 to 45° and it can still be caught, and half a second of handbrake spins it. The first two are kept as a test.
+
+Then: "you can still spam turn at high speed and the car won't budge". The log had the car wagging but the slide staying under 10°: the wheels followed the course at once, so every press started afresh. They now take 0.08 s to follow (a time constant). In the simulator sawing at the keys swings the car 20 to 55° at 122 km/h and it comes back once the keys are let go; town speeds are unchanged. Kept as a test.
 
 **Done when:** the user confirms the car slides progressively, can be caught with counter-steer, and holds still when parked. Compare the Uranus above 120 km/h with and without this: the stock tyre code is a suspect in its speed loss, but that is not proven.
 

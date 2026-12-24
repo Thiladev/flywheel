@@ -14,6 +14,10 @@ const LOAD_SENSITIVITY: f64 = 0.15;
 const LOAD_RANGE: (f64, f64) = (0.7, 1.2);
 /// Below this speed along the wheel, m/s, the slip angle is measured as if at it.
 const SLOW: f64 = 1.0;
+/// Nearly stopped, below this speed, m/s, the tyre holds sideways with all it has, as rubber
+/// that is not moving does. A force that only grew with the slip would let a car stopped across
+/// a slope creep down it.
+const AT_REST: f64 = 0.5;
 /// Past this many peak slips, and this sideways speed, m/s, the tyre is skidding.
 const SKIDDING: (f64, f64) = (1.5, 1.0);
 
@@ -51,7 +55,8 @@ pub struct Tyre {
     pub sliding: f64,
     /// The engine's force, N, forwards positive.
     pub drive: f64,
-    /// The most the brake can hold back, N. Nothing is driven while it brakes.
+    /// The most the brake can hold back, N. It works against the engine as it does against the
+    /// motion, so the engine's braking adds to it.
     pub brake: f64,
     /// The wheel does not turn: the handbrake.
     pub locked: bool,
@@ -103,11 +108,19 @@ impl Tyre {
 
         let mut state = WheelState::Rolling;
         let length = if self.brake > 0.0 {
-            if self.brake > peak {
+            // The brake takes what would bring the wheel to rest against both the motion and
+            // the engine, as far as it goes.
+            let rest = -(along * holding(self.forward) + self.drive);
+            let total = self.drive + rest.clamp(-self.brake, self.brake);
+            if total.abs() <= peak {
+                total
+            } else if total * self.drive > 0.0 && self.drive.abs() > self.brake {
+                state = WheelState::Spinning;
+                total.signum() * sliding * peak
+            } else {
                 state = WheelState::Locked;
+                total.signum() * peak
             }
-            let stop = holding(self.forward) * along.abs();
-            -along.signum() * self.brake.min(peak).min(stop)
         } else if self.drive.abs() > peak {
             state = WheelState::Spinning;
             self.drive.signum() * sliding * peak
@@ -117,7 +130,10 @@ impl Tyre {
         let length = if length.is_finite() { length } else { 0.0 };
 
         let slip = aside.abs().atan2(along.abs().max(SLOW)).tan() / PEAK_SLIP.tan();
-        let side = (curve(slip, sliding) * peak).min(holding(self.left) * aside.abs());
+        // The curve's share, raised to all of it as the contact comes to rest.
+        let share = curve(slip, sliding);
+        let rest = (1.0 - velocity.length() / AT_REST).clamp(0.0, 1.0);
+        let side = ((share + (1.0 - share) * rest) * peak).min(holding(self.left) * aside.abs());
         if state == WheelState::Rolling && slip > SKIDDING.0 && aside.abs() > SKIDDING.1 {
             state = WheelState::Skidding;
         }
@@ -309,6 +325,66 @@ mod tests {
             }
             assert!(body.velocity.length() < 1e-3, "{:?}", body.velocity);
             assert!(body.angular_velocity.z.abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn the_engines_braking_adds_to_the_brake() {
+        // Slowing from 20 m/s for a frame, the rear wheels also held back by the engine.
+        let lost = |engine: f64| {
+            let mut body = moving(0.0, 20.0);
+            let tyres = four(|i, tyre| {
+                tyre.arm.z = 0.0;
+                tyre.brake = 1000.0;
+                tyre.drive = if i % 2 == 1 { -engine } else { 0.0 };
+            });
+            frame(&mut body, &tyres, 1.0 / 30.0);
+            20.0 - body.velocity.y
+        };
+        assert!((lost(500.0) / lost(0.0) - 1.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_brake_holds_the_car_against_the_engine_up_to_its_strength() {
+        // From rest, the rear wheels driven against 1000 N of brake at every wheel.
+        let speed = |engine: f64| {
+            let mut body = level();
+            let tyres = four(|i, tyre| {
+                tyre.arm.z = 0.0;
+                tyre.brake = 1000.0;
+                tyre.drive = if i % 2 == 1 { engine } else { 0.0 };
+            });
+            for _ in 0..30 {
+                frame(&mut body, &tyres, 1.0 / 30.0);
+            }
+            body.velocity.y
+        };
+        assert!(speed(600.0).abs() < 1e-3, "{}", speed(600.0));
+        assert!(speed(-600.0).abs() < 1e-3, "{}", speed(-600.0));
+        // More than the four brakes together: 5200 N against 4000.
+        assert!(speed(2600.0) > 0.5, "{}", speed(2600.0));
+    }
+
+    #[test]
+    fn stopped_across_a_slope_it_does_not_creep_and_along_one_it_rolls() {
+        for fps in [30.0, 60.0, 144.0] {
+            let dt = 1.0 / fps;
+            let mut body = level();
+            let tyres = four(|_, tyre| tyre.arm.z = 0.0);
+            // Across the slope: 2 m/s² to the side for a minute, pedals and handbrake released.
+            let mut drift = 0.0;
+            for _ in 0..(60.0 * fps) as u32 {
+                body.velocity.x += 2.0 * dt;
+                frame(&mut body, &tyres, dt);
+                drift += body.velocity.x * dt;
+            }
+            assert!(drift.abs() < 0.005, "{fps} fps: {drift} m");
+            // Along it, nothing but a brake holds a wheel that is free to turn.
+            for _ in 0..fps as u32 {
+                body.velocity.y -= 2.0 * dt;
+                frame(&mut body, &tyres, dt);
+            }
+            assert!(body.velocity.y < -1.9, "{fps} fps: {:?}", body.velocity);
         }
     }
 

@@ -19,7 +19,7 @@ mod vector;
 pub use body::{Axes, Body, Inertia};
 pub use damper::Damper;
 pub use spring::Spring;
-pub use steering::{Steering, Travel};
+pub use steering::{Rack, Steering, Travel};
 pub use suspension::{Contact, Corner, Suspension};
 pub use tyre::{PEAK_SLIP, Tyre, WheelState, curve, step_tyres};
 pub use vector::Vec3;

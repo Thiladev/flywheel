@@ -29,11 +29,12 @@ const PEAK: f64 = 22.0;
 /// that still run the game's tyres.
 const GRIP_SCALE: f64 = 0.65;
 /// How much more grip the rear has than the front at an even traction bias, as a share of
-/// their mean, how much of the handling's bias counts, and the bounds of the result. The rear
-/// is never short of the front: a car that lets go there first cannot be held with keys.
-const BALANCE: f64 = 0.08;
-const BIAS_WEIGHT: f64 = 0.5;
-const BALANCE_RANGE: (f64, f64) = (0.05, 0.12);
+/// their mean either way, how much of the handling's bias counts, and the bounds of the
+/// result. The rear is never short of the front, which would spin the car from a tap of the
+/// brake, but not far ahead either, so that it can still be provoked.
+const BALANCE: f64 = 0.04;
+const BIAS_WEIGHT: f64 = 0.4;
+const BALANCE_RANGE: (f64, f64) = (0.01, 0.06);
 /// The gravity the peak acceleration is meant under, m/s².
 const GRAVITY_OF_PEAK: f64 = 20.0;
 /// How far a suspension line's height may be from the line length the car says it has, metres.
@@ -362,14 +363,14 @@ mod tests {
     }
 
     #[test]
-    fn the_rear_grips_more_even_with_a_front_biased_handling() {
+    fn the_rear_grips_a_little_more_whatever_the_handling_says() {
         for bias in [0.0, 0.3, 0.5, 0.55, 0.7, 1.0] {
             let mut stock = stock();
             stock.traction_bias = bias;
             let setup = stock.setup(&PhysicsSettings::default(), 20.0).unwrap();
             let (front, rear) = setup.tyres.grip;
-            assert!(rear > 1.1 * front, "{bias}: {front} {rear}");
-            assert!(rear < 1.3 * front, "{bias}: {front} {rear}");
+            assert!(rear > 1.015 * front, "{bias}: {front} {rear}");
+            assert!(rear < 1.14 * front, "{bias}: {front} {rear}");
         }
     }
 
@@ -385,8 +386,8 @@ mod tests {
         assert!((setup.inertia.roll - 0.2 * 1700.0 * 2.25).abs() < 0.1);
         assert!((setup.steering.peak_acceleration - 15.4).abs() < 1e-4);
         // The rear grips a little more than the front.
-        assert!((setup.tyres.grip.0 - 0.77 * 0.92).abs() < 1e-6);
-        assert!((setup.tyres.grip.1 - 0.77 * 1.08).abs() < 1e-6);
+        assert!((setup.tyres.grip.0 - 0.77 * 0.96).abs() < 1e-6);
+        assert!((setup.tyres.grip.1 - 0.77 * 1.04).abs() < 1e-6);
         assert!((setup.tyres.brake_bias.0 - 1.1).abs() < 1e-6);
         assert!((setup.steering.front_distance - 1.35).abs() < 1e-6);
         assert!((setup.steering.lock - 35.0_f64.to_radians()).abs() < 1e-6);

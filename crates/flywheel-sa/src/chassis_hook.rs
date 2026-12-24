@@ -12,7 +12,9 @@ use std::{
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
-use flywheel_chassis::{Axes, Body, Contact, Inertia, Steering, Travel, Tyre, Vec3, step_tyres};
+use flywheel_chassis::{
+    Axes, Body, Contact, Inertia, Rack, Steering, Travel, Tyre, Vec3, step_tyres,
+};
 use retour::GenericDetour;
 
 use crate::{
@@ -72,6 +74,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     recorder: Recorder::new(),
     described: None,
     active: None,
+    rack: Rack::STRAIGHT,
     held: None,
     reported: None,
 });
@@ -85,6 +88,8 @@ struct State {
     described: Option<CarKey>,
     /// The car the physics is running this frame.
     active: Option<Active>,
+    /// Its front wheels on their way to the car's course.
+    rack: Rack,
     /// The first axle's call of this frame, waiting for the second.
     held: Option<PairCall>,
     /// The last car the log was told about, and why the physics left it to the game, if it did.
@@ -100,6 +105,8 @@ struct Active {
     steer: f32,
     tyre_scale: f32,
     steering: Steering,
+    /// The frame's length, s.
+    dt: f64,
     mass: f64,
     inertia: Inertia,
     axes: Axes,
@@ -438,7 +445,6 @@ unsafe fn run_tyres(car: *mut Automobile, active: &Active, calls: [PairCall; 2])
                         1.0
                     },
                     rear_temperature: car.tyre_temperature,
-                    gas_pedal: vehicle.gas_pedal,
                     handbrake,
                     time_step,
                 },
@@ -640,6 +646,7 @@ unsafe fn plan(car: &Automobile, address: usize) -> Option<(Active, Body, [f64; 
         steer: vehicle.steer_angle,
         tyre_scale: setup.tyre_scale,
         steering: setup.steering,
+        dt,
         mass: body.mass,
         inertia: setup.inertia,
         axes,
@@ -663,7 +670,10 @@ unsafe fn steer_front_wheels(car: *mut Automobile, active: &Active) -> f32 {
         forward: velocity.dot(active.axes.forward),
         left: -velocity.dot(active.axes.right),
     };
-    let steer = active.steering.wheels(f64::from(active.steer), travel) as f32;
+    let input = f64::from(active.steer);
+    let steer = active
+        .steering
+        .wheels(&mut state().rack, input, travel, active.dt) as f32;
     // SAFETY: promised by the caller.
     unsafe { (*car).vehicle.steer_angle = steer };
     steer

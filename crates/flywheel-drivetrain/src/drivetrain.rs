@@ -402,9 +402,13 @@ impl Drivetrain {
 
         // The engine and the wheels are moved as if joined stiffly; what the wheels are given
         // comes through the springy shaft, and adds up to the same push.
+        // Not with the engine stopped: holding a car still through a spring that lags turns
+        // into a wobble that walks it along, up a slope too.
         let delivered = if ratio == 0.0 {
             wheel_torque
-        } else if self.coupling.winds_up(input.clutch, self.gearbox.lockup()) {
+        } else if self.power.running()
+            && self.coupling.winds_up(input.clutch, self.gearbox.lockup())
+        {
             self.shaft.carry(wheel_torque, ratio, h)
         } else {
             self.shaft.pass(wheel_torque)

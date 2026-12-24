@@ -5,8 +5,8 @@
 //! what the tyres' force acting after the suspension adds at low frame rates.
 
 use flywheel_chassis::{
-    Axes, Body, Contact, Corner, Damper, Inertia, Spring, Steering, Suspension, Travel, Tyre, Vec3,
-    step_tyres,
+    Axes, Body, Contact, Corner, Damper, Inertia, Rack, Spring, Steering, Suspension, Travel, Tyre,
+    Vec3, step_tyres,
 };
 
 const GRAVITY: f64 = 20.0;
@@ -238,6 +238,8 @@ struct Driver {
     drive: f64,
     /// Each wheel's brake, N.
     brake: f64,
+    /// Locks the rear wheels.
+    handbrake: bool,
 }
 
 impl Rig {
@@ -267,10 +269,10 @@ impl Rig {
                 load: loads[i],
                 static_load: MASS * GRAVITY / 4.0,
                 grip: if front { grip.0 } else { grip.1 },
-                sliding: 0.85,
+                sliding: 0.75,
                 drive: if front { 0.0 } else { driver.drive },
                 brake: driver.brake,
-                locked: false,
+                locked: driver.handbrake && !front,
             })
         });
         step_tyres(&mut self.body, &tyres, dt).expect("a finite step");
@@ -293,6 +295,7 @@ impl Rig {
                     steer,
                     drive,
                     brake: 0.0,
+                    handbrake: false,
                 },
                 grip,
             );
@@ -332,8 +335,8 @@ fn grip_at_the_front_or_the_rear_sets_the_balance() {
     assert!(understeer < 0.95 * neutral, "{understeer} {neutral}");
 }
 
-/// The grip of the Stallion, 0.88 on average with the rear ahead of the front.
-const STALLION: (f64, f64) = (0.832, 0.928);
+/// The grip of the Stallion, 0.88 on average with the rear just ahead of the front.
+const STALLION: (f64, f64) = (0.862, 0.898);
 /// About 122 km/h.
 const FAST: f64 = 34.0;
 
@@ -348,10 +351,10 @@ impl Rig {
             .to_degrees()
     }
 
-    /// Drive with the keys: each of `keys` holds one, 1 left or -1 right, for some seconds,
-    /// after which nothing is pressed until `seconds`. The engine holds the speed. Returns the
-    /// furthest the car slid.
-    fn keys(&mut self, fps: f64, keys: &[(f64, f64)], seconds: f64) -> f64 {
+    /// Drive with the keys: each of `keys` for its time, after which nothing is pressed until
+    /// `seconds`. The engine holds the speed until the brakes are used. Returns the furthest
+    /// the car slid while still moving.
+    fn keys(&mut self, fps: f64, keys: &[Press], seconds: f64) -> f64 {
         let steering = Steering {
             lock: 0.61,
             front_distance: 1.35,
@@ -359,57 +362,109 @@ impl Rig {
         };
         let dt = 1.0 / fps;
         let speed = self.speed();
+        let mut rack = Rack::default();
         // Where the game's ramp has got to, from -1 to 1.
         let mut ramp: f64 = 0.0;
         let mut furthest: f64 = 0.0;
+        let mut braked = false;
         for frame in 0..(seconds * fps) as u32 {
+            let time = f64::from(frame) * dt;
             let mut start = 0.0;
-            let mut key = 0.0;
-            for &(length, pressed) in keys {
-                let time = f64::from(frame) * dt;
-                if time >= start && time < start + length {
-                    key = pressed;
+            let mut now = Press::default();
+            for &press in keys {
+                if time >= start && time < start + press.seconds {
+                    now = press;
                 }
-                start += length;
+                start += press.seconds;
             }
-            ramp += (key - ramp).clamp(-dt / 0.2, dt / 0.2);
+            braked |= now.brake || now.handbrake;
+            ramp += (now.steer - ramp).clamp(-dt / 0.2, dt / 0.2);
             let forward = self.body.axes.forward;
             let travel = Travel {
                 forward: self.body.velocity.dot(forward),
                 left: self.body.velocity.dot(Vec3::UP.cross(forward)),
             };
+            let drive = if braked && time < start {
+                0.0
+            } else {
+                ((speed - self.speed()) * MASS).clamp(0.0, 2200.0) / 2.0
+            };
             let driver = Driver {
-                steer: steering.wheels(steering.lock * ramp, travel),
-                drive: ((speed - self.speed()) * MASS).clamp(0.0, 2200.0) / 2.0,
-                brake: 0.0,
+                steer: steering.wheels(&mut rack, steering.lock * ramp, travel, dt),
+                drive,
+                brake: if now.brake { 3400.0 } else { 0.0 },
+                handbrake: now.handbrake,
             };
             self.drive(dt, driver, STALLION);
-            furthest = furthest.max(self.slide().abs());
+            if self.speed() > 5.0 {
+                furthest = furthest.max(self.slide().abs());
+            }
         }
         furthest
     }
 }
 
+/// Keys held together for some seconds.
+#[derive(Debug, Clone, Copy, Default)]
+struct Press {
+    seconds: f64,
+    /// 1 left, -1 right.
+    steer: f64,
+    brake: bool,
+    handbrake: bool,
+}
+
+/// A steering key, or none.
+const fn steer(seconds: f64, steer: f64) -> Press {
+    Press {
+        seconds,
+        steer,
+        brake: false,
+        handbrake: false,
+    }
+}
+
+impl Press {
+    const fn braking(mut self) -> Self {
+        self.brake = true;
+        self
+    }
+
+    const fn on_the_handbrake(mut self) -> Self {
+        self.handbrake = true;
+        self
+    }
+}
+
 #[test]
 fn a_keyboard_driver_keeps_the_car() {
-    let cases: [(&str, &[(f64, f64)]); 4] = [
-        ("tap", &[(0.25, 1.0)]),
-        ("hold", &[(2.0, 1.0)]),
-        ("hold, then counter", &[(1.5, 1.0), (0.5, -1.0)]),
+    let cases: [(&str, &[Press]); 4] = [
+        ("tap", &[steer(0.25, 1.0)]),
+        ("hold", &[steer(2.0, 1.0)]),
+        ("hold, then counter", &[steer(1.5, 1.0), steer(0.5, -1.0)]),
         (
             "slalom",
-            &[(0.6, 1.0), (0.6, -1.0), (0.6, 1.0), (0.6, -1.0)],
+            &[
+                steer(0.6, 1.0),
+                steer(0.6, -1.0),
+                steer(0.6, 1.0),
+                steer(0.6, -1.0),
+            ],
         ),
     ];
     for fps in [30.0, 60.0] {
         for speed in [12.0, 20.0, FAST, 45.0] {
             for (name, keys) in cases {
+                // At 162 km/h a slalom is meant to throw it about.
+                if speed > FAST && name == "slalom" {
+                    continue;
+                }
                 let mut rig = Rig::new();
                 rig.body.velocity.y = speed;
                 let furthest = rig.keys(fps, keys, 7.0);
                 let (end, yaw) = (rig.slide(), rig.body.angular_velocity.z);
                 let case = format!("{fps} fps, {speed} m/s, {name}");
-                assert!(furthest < 12.0, "{case}: slid to {furthest}°");
+                assert!(furthest < 25.0, "{case}: slid to {furthest}°");
                 assert!(end.abs() < 1.0, "{case}: still at {end}°");
                 assert!(yaw.abs() < 0.03, "{case}: still turning {yaw}");
             }
@@ -423,7 +478,7 @@ fn it_turns_tightly_and_leans_over_in_town() {
     for (speed, widest) in [(12.0, 8.0), (16.0, 14.0)] {
         let mut rig = Rig::new();
         rig.body.velocity.y = speed;
-        rig.keys(60.0, &[(3.0, 1.0)], 3.0);
+        rig.keys(60.0, &[steer(3.0, 1.0)], 3.0);
         let radius = rig.speed() / rig.body.angular_velocity.z;
         assert!(radius < widest, "{speed} m/s: {radius} m");
         let lean = rig.roll().abs();
@@ -435,9 +490,60 @@ fn it_turns_tightly_and_leans_over_in_town() {
 fn a_held_key_corners_near_the_grip_at_speed() {
     let mut rig = Rig::new();
     rig.body.velocity.y = FAST;
-    rig.keys(60.0, &[(3.0, 1.0)], 3.0);
+    rig.keys(60.0, &[steer(3.0, 1.0)], 3.0);
     let sideways = rig.body.angular_velocity.z * rig.speed();
     assert!((13.0..=18.0).contains(&sideways), "{sideways} m/s²");
+}
+
+#[test]
+fn it_can_be_provoked_at_speed_and_caught() {
+    let cases: [(&str, &[Press]); 2] = [
+        (
+            "braking in a turn",
+            &[steer(0.5, 1.0), steer(1.0, 1.0).braking()],
+        ),
+        (
+            "a dab of handbrake",
+            &[steer(0.3, 1.0), steer(0.2, 1.0).on_the_handbrake()],
+        ),
+    ];
+    for fps in [30.0, 60.0] {
+        for (name, keys) in cases {
+            let mut rig = Rig::new();
+            rig.body.velocity.y = FAST;
+            let furthest = rig.keys(fps, keys, 7.0);
+            let case = format!("{fps} fps, {name}");
+            assert!(
+                (10.0..45.0).contains(&furthest),
+                "{case}: slid to {furthest}°"
+            );
+            let end = rig.slide();
+            assert!(end.abs() < 2.0, "{case}: still at {end}°");
+        }
+    }
+}
+
+/// The keys held down in turn, left first, each for `seconds`.
+fn sawing(seconds: f64, times: usize) -> Vec<Press> {
+    (0..times)
+        .map(|i| steer(seconds, if i % 2 == 0 { 1.0 } else { -1.0 }))
+        .collect()
+}
+
+#[test]
+fn sawing_at_the_keys_unsettles_it_at_speed_and_not_in_town() {
+    for fps in [30.0, 60.0] {
+        let slid = |speed: f64| {
+            let mut rig = Rig::new();
+            rig.body.velocity.y = speed;
+            (rig.keys(fps, &sawing(0.8, 7), 10.0), rig.slide().abs())
+        };
+        let (fast, end) = slid(FAST);
+        assert!(fast > 30.0, "{fps} fps: only {fast}°");
+        assert!(end < 2.0, "{fps} fps: still at {end}°");
+        let (town, _) = slid(16.0);
+        assert!(town < 10.0, "{fps} fps: {town}° in town");
+    }
 }
 
 #[test]
@@ -461,6 +567,7 @@ fn braking_stops_it_in_a_straight_line() {
             steer: 0.0,
             drive: 0.0,
             brake: 12_000.0,
+            handbrake: false,
         };
         let mut seconds = 0.0;
         while rig.speed() > 0.1 && seconds < 10.0 {

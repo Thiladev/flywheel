@@ -3,8 +3,8 @@
 
 use flywheel_chassis::WheelState;
 
-/// The handling flags of rear wheels that steer, always or with the handbrake.
-const REAR_STEERS: u32 = 0x20 | 0x40;
+/// The handling flag of a handbrake that steers the rear wheels instead of locking them.
+const HANDBRAKE_STEERS: u32 = 0x40;
 /// Nitro installed; its absence lets burnouts heat the rear tyres.
 const NITRO: u32 = 0x8_0000;
 const OFFROAD: u32 = 0x10_0000;
@@ -12,11 +12,6 @@ const OFFROAD_2: u32 = 0x20_0000;
 /// The traction the game passes for the player's car, per unit of traction multiplier. Anything
 /// else is a cheat or a mode at work, which the grip keeps.
 const STOCK_TRACTION: f32 = 0.001;
-/// The speed a wheel not driving or braking is slowed by each frame with the pedal released:
-/// the game's wheel friction over the mass.
-const COAST_FRICTION: f32 = 0.9;
-/// Pedals nearer to rest than this count as released.
-const RELEASED: f32 = 0.01;
 
 /// What a car's tyres are.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,7 +56,6 @@ pub struct Ground {
     pub damage: f32,
     /// The game's rear tyre temperature, 1 when nothing heats or cools them.
     pub rear_temperature: f32,
-    pub gas_pedal: f32,
     pub handbrake: bool,
     /// The frame, in 1/50 s.
     pub time_step: f32,
@@ -126,24 +120,20 @@ impl TyreSetup {
         } else {
             self.brake_bias.1
         };
-        let coasting = thrust == 0.0 && axle.brake == 0.0 && ground.gas_pedal.abs() < RELEASED;
-        let brake = if axle.brake != 0.0 {
-            force((axle.brake * bias).abs())
-        } else if coasting {
-            let light = if self.mass < 500.0 { 0.1 } else { 1.0 };
-            force(light * COAST_FRICTION / self.mass)
-        } else {
+        // The brake is the pedal's alone. The game also brakes every wheel while the pedals
+        // are released, which would hold the car on a slope with nothing holding it: the
+        // drivetrain's thrust carries the engine's braking.
+        let brake = if axle.brake == 0.0 {
             0.0
+        } else {
+            force((axle.brake * bias).abs())
         };
         Demand {
             grip,
-            drive: if axle.brake != 0.0 {
-                0.0
-            } else {
-                force(thrust)
-            },
+            // The engine stays on the wheels under braking, where the game drops it.
+            drive: force(thrust),
             brake,
-            locked: !front && ground.handbrake && self.handling_flags & REAR_STEERS == 0,
+            locked: !front && ground.handbrake && self.handling_flags & HANDBRAKE_STEERS == 0,
         }
     }
 
@@ -217,7 +207,6 @@ mod tests {
         loose: false,
         damage: 1.0,
         rear_temperature: 1.0,
-        gas_pedal: 1.0,
         handbrake: false,
         time_step: 1.0,
     };
@@ -246,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn the_brake_is_shared_by_its_bias_and_nothing_is_driven() {
+    fn the_brake_is_shared_by_its_bias_and_the_engine_stays_on() {
         let braking = AxleDemand {
             brake: 0.002,
             ..AXLE
@@ -257,21 +246,64 @@ mod tests {
         );
         close(front.brake, 2500.0 * 1600.0 * 0.0024);
         close(rear.brake, 2500.0 * 1600.0 * 0.0016);
-        assert_eq!(rear.drive, 0.0);
+        close(rear.drive, 4000.0);
+        assert_eq!(front.drive, 0.0);
     }
 
     #[test]
-    fn a_released_pedal_coasts_to_a_stop() {
+    fn nothing_brakes_with_the_pedals_released() {
         let idle = AxleDemand {
             acceleration: 0.0,
             ..AXLE
         };
-        let released = Ground {
-            gas_pedal: 0.0,
+        for wheel in 0..4 {
+            let demand = setup().demand(wheel, idle, ROAD);
+            assert_eq!((demand.drive, demand.brake), (0.0, 0.0), "wheel {wheel}");
+        }
+    }
+
+    /// Wheels in the order front left, rear left, front right, rear right.
+    #[test]
+    fn the_engine_the_handbrake_and_the_brake_each_reach_their_own_wheels() {
+        let pulled = Ground {
+            handbrake: true,
             ..ROAD
         };
-        close(setup().demand(0, idle, released).brake, 2250.0);
-        assert_eq!(setup().demand(0, idle, ROAD).brake, 0.0);
+        let braking = AxleDemand {
+            brake: 0.002,
+            ..AXLE
+        };
+        for (drive_type, driven) in [
+            (b'R', [false, true, false, true]),
+            (b'F', [true, false, true, false]),
+            (b'4', [true; 4]),
+        ] {
+            let setup = TyreSetup {
+                drive_type,
+                ..setup()
+            };
+            for (wheel, driven) in driven.into_iter().enumerate() {
+                let rear = wheel % 2 == 1;
+                let case = format!("{} wheel {wheel}", char::from(drive_type));
+                assert_eq!(
+                    setup.demand(wheel, AXLE, ROAD).drive > 0.0,
+                    driven,
+                    "{case}"
+                );
+                assert_eq!(setup.demand(wheel, AXLE, pulled).locked, rear, "{case}");
+                assert!(setup.demand(wheel, braking, ROAD).brake > 0.0, "{case}");
+            }
+        }
+        // Rear wheels that steer by themselves still lock.
+        let locks = |handling_flags| {
+            let setup = TyreSetup {
+                handling_flags,
+                ..setup()
+            };
+            setup.demand(1, AXLE, pulled).locked
+        };
+        assert!(locks(0x20));
+        assert!(!locks(HANDBRAKE_STEERS));
     }
 
     #[test]
