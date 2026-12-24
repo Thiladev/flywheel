@@ -48,7 +48,13 @@ pub struct HandlingData {
     pub transmission: Transmission,
     /// `m_fBrakeDeceleration`.
     pub brake_deceleration: f32,
-    _pad3: [u8; 0xAC - 0x98],
+    /// `m_fBrakeBias`: the front's share of the braking.
+    pub brake_bias: f32,
+    _pad3: [u8; 0xA4 - 0x9C],
+    /// `m_fTractionLoss`: the share of the grip left when sliding.
+    pub traction_loss: f32,
+    /// `m_fTractionBias`: the front's share of the traction.
+    pub traction_bias: f32,
     /// `m_fSuspensionForceLevel`.
     pub suspension_force: f32,
     _pad4: [u8; 0xC0 - 0xB0],
@@ -135,11 +141,18 @@ pub struct Vehicle {
 
 /// `CColPoint`: where something touches.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ColPoint {
     pub point: [f32; 3],
     _pad0: [u8; 0x10 - 0xC],
     pub normal: [f32; 3],
-    _pad1: [u8; 0x2C - 0x1C],
+    _pad1: [u8; 0x20 - 0x1C],
+    /// `m_nSurfaceTypeA`: the game sets it to the wheel's before asking about grip.
+    pub surface_a: u8,
+    _pad2: [u8; 0x23 - 0x21],
+    /// `m_nSurfaceTypeB`: what the wheel is on.
+    pub surface_b: u8,
+    _pad3: [u8; 0x2C - 0x24],
 }
 
 /// The start of `CAutomobile`, the vehicles with four sprung wheels. Every array of four is
@@ -147,18 +160,39 @@ pub struct ColPoint {
 #[repr(C)]
 pub struct Automobile {
     pub vehicle: Vehicle,
-    _pad0: [u8; 0x724 - size_of::<Vehicle>()],
+    _pad4: [u8; 0x5A0 - size_of::<Vehicle>()],
+    /// `m_damageManager.m_fWheelDamageEffect`: what a burst tyre keeps of its grip.
+    pub wheel_damage_effect: f32,
+    _pad5: [u8; 0x5A5 - 0x5A4],
+    /// `m_damageManager`'s wheel status: 0 sound, 1 burst, 2 missing.
+    pub wheel_status: [u8; 4],
+    _pad0: [u8; 0x724 - 0x5A9],
     /// `m_wheelColPoint`: where each wheel touches, in the world.
     pub contacts: [ColPoint; 4],
     /// `m_fWheelsSuspensionCompression`: 0 at the upper limit, 1 when fully extended or in
     /// the air.
     pub compression: [f32; 4],
-    _pad1: [u8; 0x878 - 0x7E4],
+    _pad1: [u8; 0x7F4 - 0x7E4],
+    /// `m_WheelCounts`: above 0 while the wheel is on the ground, or just was.
+    pub wheel_counts: [f32; 4],
+    _pad6: [u8; 0x828 - 0x804],
+    /// `m_wheelRotation`, rad.
+    pub wheel_rotation: [f32; 4],
+    _pad7: [u8; 0x848 - 0x838],
+    /// `m_wheelSpeed`, rad per 1/50 s, negative forwards.
+    pub wheel_speed: [f32; 4],
+    _pad8: [u8; 0x86A - 0x858],
+    /// `m_bDoingBurnout`.
+    pub doing_burnout: u8,
+    _pad9: [u8; 0x878 - 0x86B],
     /// `m_aSuspensionSpringLength`, metres.
     pub spring_length: [f32; 4],
     /// `m_aSuspensionLineLength`, metres.
     pub line_length: [f32; 4],
-    _pad2: [u8; 0x8E8 - 0x898],
+    _pad2: [u8; 0x8A4 - 0x898],
+    /// `m_fTireTemperature`: scales the rear tyres' grip.
+    pub tyre_temperature: f32,
+    _pad10: [u8; 0x8E8 - 0x8A8],
     /// `m_apWheelCollisionEntity`: the moving thing under each wheel, or null.
     pub wheel_entity: [*const Vehicle; 4],
     /// `m_vWheelCollisionPos`: where on it, from its position.
@@ -209,6 +243,9 @@ const _: () = {
     assert!(offset_of!(HandlingData, mass) == 0x4);
     assert!(offset_of!(HandlingData, drag_mult) == 0x10);
     assert!(offset_of!(HandlingData, traction_multiplier) == 0x28);
+    assert!(offset_of!(HandlingData, brake_bias) == 0x98);
+    assert!(offset_of!(HandlingData, traction_loss) == 0xA4);
+    assert!(offset_of!(HandlingData, traction_bias) == 0xA8);
     assert!(offset_of!(HandlingData, suspension_force) == 0xAC);
     assert!(offset_of!(HandlingData, suspension_bias) == 0xC0);
     assert!(offset_of!(HandlingData, transmission) == 0x2C);
@@ -227,6 +264,15 @@ const _: () = {
     assert!(offset_of!(Vehicle, handling_flags) == 0x38C);
     assert!(size_of::<ColPoint>() == 0x2C);
     assert!(offset_of!(ColPoint, normal) == 0x10);
+    assert!(offset_of!(ColPoint, surface_a) == 0x20);
+    assert!(offset_of!(ColPoint, surface_b) == 0x23);
+    assert!(offset_of!(Automobile, wheel_damage_effect) == 0x5A0);
+    assert!(offset_of!(Automobile, wheel_status) == 0x5A5);
+    assert!(offset_of!(Automobile, wheel_counts) == 0x7F4);
+    assert!(offset_of!(Automobile, wheel_rotation) == 0x828);
+    assert!(offset_of!(Automobile, wheel_speed) == 0x848);
+    assert!(offset_of!(Automobile, doing_burnout) == 0x86A);
+    assert!(offset_of!(Automobile, tyre_temperature) == 0x8A4);
     assert!(offset_of!(Automobile, contacts) == 0x724);
     assert!(offset_of!(Automobile, wheel_entity) == 0x8E8);
     assert!(offset_of!(Automobile, wheel_entity_position) == 0x8F8);

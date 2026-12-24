@@ -79,6 +79,49 @@ pub fn gravity() -> f32 {
     unsafe { ptr::read_volatile(0x863984 as *const f32) }
 }
 
+/// `g_surfaceInfos`.
+const SURFACE_INFOS: usize = 0xB79538;
+
+/// `SurfaceInfos_c::GetAdhesiveLimit`: the grip between the two surfaces of a `CColPoint`, 4.5
+/// for a wheel on a road.
+///
+/// # Safety
+/// `col_point` must point at a `CColPoint`.
+pub unsafe fn adhesive_limit(col_point: *const u8) -> f32 {
+    // SAFETY: thiscall with one argument on the stack, which is fastcall with an unused EDX.
+    unsafe {
+        function::<unsafe extern "fastcall" fn(usize, usize, *const u8) -> f32>(0x55EB50)(
+            SURFACE_INFOS,
+            0,
+            col_point,
+        )
+    }
+}
+
+/// `SurfaceInfos_c::GetWetMultiplier`: what the weather makes of the grip on `surface`.
+pub fn wet_multiplier(surface: u8) -> f32 {
+    // SAFETY: as above; every byte is a surface number the table holds.
+    unsafe {
+        function::<unsafe extern "fastcall" fn(usize, usize, u32) -> f32>(0x55E600)(
+            SURFACE_INFOS,
+            0,
+            surface.into(),
+        )
+    }
+}
+
+/// `SurfaceInfos_c::GetAdhesionGroup`: rubber 0, hard 1, road 2, loose 3, sand 4, wet 5.
+pub fn adhesion_group(surface: u8) -> u8 {
+    // SAFETY: as above.
+    unsafe {
+        function::<unsafe extern "fastcall" fn(usize, usize, u32) -> u8>(0x55E5C0)(
+            SURFACE_INFOS,
+            0,
+            surface.into(),
+        )
+    }
+}
+
 /// `CPhysical::GetSpeed`: how the point of `entity` at `from_position`, from its position,
 /// moves, game units per time step.
 ///

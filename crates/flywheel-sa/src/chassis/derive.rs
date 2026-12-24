@@ -8,7 +8,7 @@ use std::{f32::consts::TAU, fmt};
 
 use flywheel_chassis::{Corner, Damper, Inertia, Spring, SteeringLimit, Suspension};
 
-use super::PhysicsSettings;
+use super::{PhysicsSettings, TyreSetup};
 
 /// The game's gravity, m/s²: 0.008 per time step².
 const GRAVITY: f32 = 20.0;
@@ -16,7 +16,7 @@ const GRAVITY: f32 = 20.0;
 /// derived from the game's code.
 const STOCK_GRIP: f32 = 45.0;
 /// The springs' bounce frequency, Hz, before the settings scale it.
-const FREQUENCY: f64 = 1.3;
+const FREQUENCY: f64 = 1.8;
 /// The dampers' ratios to critical, in compression and in rebound.
 const DAMPING: (f64, f64) = (0.25, 0.4);
 /// The rest compression allowed: at least this, m, and at most this share of the travel.
@@ -24,9 +24,15 @@ const REST: (f64, f64) = (0.03, 0.8);
 /// The roll inertia, as a share of mass times track squared.
 const ROLL_INERTIA: f64 = 0.2;
 /// The tyres' peak acceleration aimed for, per unit of traction multiplier, m/s².
-const PEAK: f64 = 13.0;
-/// What the stock grip is scaled by to get there, from the measured stock grip.
-const GRIP_SCALE: f64 = 0.38;
+const PEAK: f64 = 16.0;
+/// What the stock grip is scaled by to get there, from the measured stock grip, in the frames
+/// that still run the game's tyres.
+const GRIP_SCALE: f64 = 0.47;
+/// How much less the front tyres grip than the handling says, and the rear more, so that the
+/// front lets go first, as road cars are set up to.
+const BALANCE: f64 = 0.06;
+/// The gravity the peak acceleration is meant under, m/s².
+const GRAVITY_OF_PEAK: f64 = 20.0;
 /// Lock allowed past the steering angle that uses all the grip, rad.
 const STEERING_MARGIN: f64 = 0.14;
 /// How far a suspension line's height may be from the line length the car says it has, metres.
@@ -52,6 +58,15 @@ pub struct Stock {
     /// The game's one moment of inertia, kg m².
     pub turn_mass: f32,
     pub traction_multiplier: f32,
+    /// The front's share of the traction, 0.5 being even.
+    pub traction_bias: f32,
+    /// The share of the peak grip left when sliding.
+    pub traction_loss: f32,
+    /// The front's share of the braking.
+    pub brake_bias: f32,
+    /// `F`, `R` or `4`.
+    pub drive_type: u8,
+    pub handling_flags: u32,
     pub lines: [SuspensionLine; 4],
     pub spring_length: [f32; 4],
     pub line_length: [f32; 4],
@@ -84,7 +99,8 @@ pub struct Setup {
     pub suspension: Suspension,
     pub inertia: Inertia,
     pub steering: SteeringLimit,
-    /// What the game's tyre forces are multiplied by.
+    pub tyres: TyreSetup,
+    /// What the game's tyre forces are multiplied by, where they are still used.
     pub tyre_scale: f32,
 }
 
@@ -169,6 +185,23 @@ impl Stock {
             return Err(DeriveError::Unusable("grip or gravity"));
         }
         let (front, rear) = (geometry.front, geometry.rear);
+        let coefficient = peak / GRAVITY_OF_PEAK;
+        // Kept away from the ends, so that neither axle is left without grip.
+        let traction_bias = f64::from(self.traction_bias).clamp(0.3, 0.7);
+        let brake_bias = self.brake_bias.clamp(0.0, 1.0);
+        let tyres = TyreSetup {
+            grip: (
+                coefficient * 2.0 * traction_bias * (1.0 - BALANCE),
+                coefficient * (2.0 - 2.0 * traction_bias) * (1.0 + BALANCE),
+            ),
+            sliding: f64::from(self.traction_loss).clamp(0.3, 1.0),
+            static_load: [front.load, rear.load, front.load, rear.load].map(f64::from),
+            brake_bias: (2.0 * brake_bias, 2.0 - 2.0 * brake_bias),
+            drive_type: self.drive_type,
+            traction_multiplier: self.traction_multiplier,
+            mass: self.mass,
+            handling_flags: self.handling_flags,
+        };
         Ok(Setup {
             suspension: Suspension {
                 corners: [
@@ -193,6 +226,7 @@ impl Stock {
                 peak_acceleration: peak,
                 margin: STEERING_MARGIN,
             },
+            tyres,
             tyre_scale: (GRIP_SCALE * settings.grip) as f32,
         })
     }
@@ -260,6 +294,11 @@ mod tests {
             bias: 0.5,
             turn_mass: 4000.0,
             traction_multiplier: 0.7,
+            traction_bias: 0.5,
+            traction_loss: 0.85,
+            brake_bias: 0.55,
+            drive_type: b'R',
+            handling_flags: 0,
             lines: [
                 line(-0.75, 1.35),
                 line(-0.75, -1.35),
@@ -325,9 +364,13 @@ mod tests {
         }
         assert_eq!(setup.inertia.pitch, 4000.0);
         assert!((setup.inertia.roll - 0.2 * 1700.0 * 2.25).abs() < 0.1);
-        assert!((setup.steering.peak_acceleration - 9.1).abs() < 1e-4);
+        assert!((setup.steering.peak_acceleration - 11.2).abs() < 1e-4);
+        // The rear grips a little more than the front.
+        assert!((setup.tyres.grip.0 - 0.56 * 0.94).abs() < 1e-6);
+        assert!((setup.tyres.grip.1 - 0.56 * 1.06).abs() < 1e-6);
+        assert!((setup.tyres.brake_bias.0 - 1.1).abs() < 1e-6);
         assert!((setup.steering.rear_distance - 1.35).abs() < 1e-6);
-        assert!((setup.tyre_scale - 0.38).abs() < 1e-6);
+        assert!((setup.tyre_scale - 0.47).abs() < 1e-6);
 
         let harder = PhysicsSettings {
             grip: 1.5,
@@ -336,7 +379,7 @@ mod tests {
             ..PhysicsSettings::default()
         };
         let other = stock.setup(&harder, 20.0).unwrap();
-        assert!((other.tyre_scale - 0.57).abs() < 1e-6);
+        assert!((other.tyre_scale - 0.705).abs() < 1e-6);
         assert!(
             other.suspension.corners[0].spring.rate() > setup.suspension.corners[0].spring.rate()
         );

@@ -1,10 +1,13 @@
 //! A car on a flat road, run in the order San Andreas runs one: gravity and turn damping for the
-//! whole frame, the suspension, the tyres' force, then the position. The figures are the plan's,
+//! whole frame, the suspension, the tyres' force, then the position. The tyres are either a
+//! given acceleration, for how the body moves on its springs, or the tyre model itself. The figures are the plan's,
 //! but for the lean: the static balance of the plan's formulas at 9 m/s² is 7.4°, a little past
 //! the 6.6 to 7.2° its prototype gave, and the tyres' force acting after the suspension adds to
 //! it at low frame rates.
 
-use flywheel_chassis::{Axes, Body, Contact, Corner, Damper, Inertia, Spring, Suspension, Vec3};
+use flywheel_chassis::{
+    Axes, Body, Contact, Corner, Damper, Inertia, Spring, Suspension, Tyre, Vec3, step_tyres,
+};
 
 const GRAVITY: f64 = 20.0;
 const MASS: f64 = 1700.0;
@@ -110,7 +113,11 @@ impl Rig {
             self.body.angular_velocity += self.body.ground_force_turn(delta, Vec3::ZERO, arm);
         }
 
-        // Only the height matters on a flat road; the car is turned by its angular velocity.
+        self.integrate(dt);
+    }
+
+    /// Only the height matters on a flat road; the car is turned by its angular velocity.
+    fn integrate(&mut self, dt: f64) {
         self.position.z += self.body.velocity.z * dt;
         let turn = self.body.angular_velocity * dt;
         let Axes { right, forward, .. } = self.body.axes;
@@ -220,5 +227,153 @@ fn hard_cornering_does_not_tip_it_over() {
         let mut rig = Rig::new();
         rig.run(5.0, fps, (15.0, 0.0));
         assert!(rig.roll().abs() < 20.0, "{fps} fps: {}", rig.roll());
+    }
+}
+
+/// What the driver does to the rig's tyres.
+#[derive(Clone, Copy)]
+struct Driver {
+    steer: f64,
+    /// The engine's force on each rear wheel, N.
+    drive: f64,
+    /// Each wheel's brake, N.
+    brake: f64,
+}
+
+impl Rig {
+    /// One frame with the tyre model in place of a given acceleration.
+    fn drive(&mut self, dt: f64, driver: Driver, grip: (f64, f64)) {
+        let time_step = dt * 50.0;
+        self.body.velocity.z -= GRAVITY * dt;
+        self.body.angular_velocity = self.body.angular_velocity * 0.99_f64.powf(time_step);
+        let contacts = self.contacts();
+        self.body.velocity.z += GRAVITY * dt;
+        let loads = self
+            .suspension
+            .step(&mut self.body, &contacts, GRAVITY, dt)
+            .expect("a finite step");
+        let tyres: [Option<Tyre>; 4] = std::array::from_fn(|i| {
+            let contact = contacts[i]?;
+            let front = i % 2 == 0;
+            let steer = if front { driver.steer } else { 0.0 };
+            let forward = self.body.axes.forward;
+            let forward = Vec3::new(forward.x, forward.y, 0.0).normalized()?;
+            let left = Vec3::UP.cross(forward);
+            Some(Tyre {
+                arm: contact.arm,
+                forward: forward * steer.cos() + left * steer.sin(),
+                left: left * steer.cos() - forward * steer.sin(),
+                ground_velocity: Vec3::ZERO,
+                load: loads[i],
+                static_load: MASS * GRAVITY / 4.0,
+                grip: if front { grip.0 } else { grip.1 },
+                sliding: 0.85,
+                drive: if front { 0.0 } else { driver.drive },
+                brake: driver.brake,
+                locked: false,
+            })
+        });
+        step_tyres(&mut self.body, &tyres, dt).expect("a finite step");
+        self.integrate(dt);
+    }
+
+    fn speed(&self) -> f64 {
+        self.body.velocity.x.hypot(self.body.velocity.y)
+    }
+
+    /// Set off along y at `speed`, then turn for `seconds`, holding the speed with the rear
+    /// wheels. Returns the yaw rate and the sideways acceleration at the end.
+    fn corner(&mut self, fps: f64, speed: f64, steer: f64, grip: (f64, f64)) -> (f64, f64) {
+        self.body.velocity.y = speed;
+        for _ in 0..(4.0 * fps) as u32 {
+            let drive = ((speed - self.speed()) * MASS).clamp(0.0, 4000.0);
+            self.drive(
+                1.0 / fps,
+                Driver {
+                    steer,
+                    drive,
+                    brake: 0.0,
+                },
+                grip,
+            );
+        }
+        let yaw = self.body.angular_velocity.z;
+        (yaw, yaw * self.speed())
+    }
+}
+
+/// A friction coefficient of 0.6 at 20 m/s² of gravity: 12 m/s².
+const GRIP: (f64, f64) = (0.6, 0.6);
+
+#[test]
+fn hard_steering_corners_close_to_the_grip() {
+    for fps in [30.0, 60.0] {
+        let (yaw, sideways) = Rig::new().corner(fps, 25.0, 0.2, GRIP);
+        assert!(yaw > 0.0, "{fps} fps: turns left");
+        assert!(
+            (8.5..=12.5).contains(&sideways),
+            "{fps} fps: {sideways} m/s²"
+        );
+    }
+}
+
+#[test]
+fn it_corners_the_same_at_any_frame_rate() {
+    let at = |fps| Rig::new().corner(fps, 20.0, 0.06, GRIP).0;
+    let (slow, fast) = (at(30.0), at(60.0));
+    assert!((slow - fast).abs() < 0.05 * fast, "{slow} {fast}");
+}
+
+#[test]
+fn grip_at_the_front_or_the_rear_sets_the_balance() {
+    let yaw = |grip| Rig::new().corner(60.0, 20.0, 0.12, grip).0;
+    let neutral = yaw(GRIP);
+    let understeer = yaw((0.5, 0.65));
+    assert!(understeer < 0.95 * neutral, "{understeer} {neutral}");
+}
+
+#[test]
+fn a_keyboard_driver_keeps_the_car() {
+    // Full throttle in a low gear, 5 m/s², with the wheel turned as far as the limit allows.
+    for fps in [30.0, 60.0] {
+        let mut rig = Rig::new();
+        rig.body.velocity.y = 25.0;
+        let driver = Driver {
+            steer: 0.18,
+            drive: 4250.0,
+            brake: 0.0,
+        };
+        for _ in 0..(3.0 * fps) as u32 {
+            rig.drive(1.0 / fps, driver, (0.564, 0.636));
+        }
+        // How far the car points away from the way it is going.
+        let forward = rig.body.axes.forward;
+        let slip = forward
+            .cross(rig.body.velocity)
+            .z
+            .atan2(forward.dot(rig.body.velocity))
+            .to_degrees();
+        assert!(slip.abs() < 25.0, "{fps} fps: slid to {slip}°");
+    }
+}
+
+#[test]
+fn braking_stops_it_in_a_straight_line() {
+    for fps in [30.0, 60.0] {
+        let mut rig = Rig::new();
+        rig.body.velocity.y = 30.0;
+        let driver = Driver {
+            steer: 0.0,
+            drive: 0.0,
+            brake: 12_000.0,
+        };
+        let mut seconds = 0.0;
+        while rig.speed() > 0.1 && seconds < 10.0 {
+            rig.drive(1.0 / fps, driver, GRIP);
+            seconds += 1.0 / fps;
+        }
+        // At 12 m/s² of grip, less what the load costs: about 2.7 s.
+        assert!((2.3..3.5).contains(&seconds), "{fps} fps: {seconds} s");
+        assert!(rig.body.angular_velocity.z.abs() < 0.01);
     }
 }

@@ -172,9 +172,12 @@ fn line(frame: &Frame, acceleration: [f32; 3], wheel_states: [i32; 4]) -> String
             },
         )
     };
+    // How far the car's way is from where it points: positive sliding to its left.
+    let slide = (0.0 - dot(frame.velocity, frame.right)).atan2(dot(frame.velocity, frame.forward));
     format!(
-        "chassis {:.1} km/h, steer {:.1}>{limited} deg, accel lat {:.1} fwd {:.1} m/s2, roll {:.1} pitch {:.1} deg, yaw {:.1} deg/s, x {a:.3} {b:.3} {c:.3} {d:.3} m, springs {loads}, wheels {s}{t}{u}{v}, front {}, rear {}",
+        "chassis {:.1} km/h, slide {:.1} deg, steer {:.1}>{limited} deg, accel lat {:.1} fwd {:.1} m/s2, roll {:.1} pitch {:.1} deg, yaw {:.1} deg/s, x {a:.3} {b:.3} {c:.3} {d:.3} m, springs {loads}, wheels {s}{t}{u}{v}, front {}, rear {}",
         speed * 3.6,
+        if speed > 1.0 { slide.to_degrees() } else { 0.0 },
         frame.steer.to_degrees(),
         -dot(acceleration, frame.right),
         dot(acceleration, frame.forward),
@@ -253,7 +256,7 @@ mod tests {
             recorder.wheel_call(2, true, call(1.0, 9.0));
         }
         let line = line.unwrap();
-        assert!(line.contains("steer 11.5>5.7 deg"), "{line}");
+        assert!(line.contains("slide 0.0 deg, steer 11.5>5.7 deg"), "{line}");
         assert!(line.contains("x 0.100 0.110 0.120 0.130 m"), "{line}");
         assert!(line.contains("springs 1 2 3 4 N"), "{line}");
         assert!(line.contains("wheels 0123"), "{line}");

@@ -370,8 +370,8 @@ shake = 1.0
 mic = "outside"
 
 [physics]
-# Experimental: softer suspension of its own, so the car leans, dives and squats, with less grip
-# and less steering lock at speed. With false, or with Flywheel switched off (F9), the game's
+# Experimental: its own suspension and tyres, so the car leans, dives, squats and slides
+# progressively, with less grip than the game's and less steering lock at speed. With false, or with Flywheel switched off (F9), the game's
 # own physics runs.
 enabled = false
 # The model numbers it applies to (475 is the Sabre, 439 the Stallion); [] for every car it can.
@@ -381,7 +381,7 @@ models = [475, 439]
 grip = 1.0
 stiffness = 1.0
 damping = 1.0
-anti_roll = 0.0
+anti_roll = 0.3
 "##;
 
 impl Default for Bindings {

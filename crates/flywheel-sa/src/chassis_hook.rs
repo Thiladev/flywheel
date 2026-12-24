@@ -1,26 +1,29 @@
 //! The vehicle physics' hooks: `CAutomobile::ProcessSuspension` and `ProcessCarWheelPair`.
 //!
 //! For a car the physics takes, the suspension hook moves the body on springs of its own in
-//! place of the original, and the wheel pair hook runs the original with less grip and its own
-//! steering limit, then puts its force's pitch and roll right. Every other car, and every frame
-//! the physics cannot do, goes to the originals as the game asked. The player's car is measured
-//! either way.
+//! place of the original, and the wheel pair hook runs tyres of its own in place of that one:
+//! it holds the first axle's call and, on the second, does all four wheels together, with its
+//! own steering limit. A burnout frame goes to the original with less grip, its force's pitch
+//! and roll then put right. Every other car, and every frame the physics cannot do, goes to the
+//! originals as the game asked. The player's car is measured either way.
 
 use std::{
     panic::{self, AssertUnwindSafe},
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
-use flywheel_chassis::{Axes, Body, Contact, Inertia, SteeringLimit, Travel, Vec3};
+use flywheel_chassis::{
+    Axes, Body, Contact, Inertia, SteeringLimit, Travel, Tyre, Vec3, step_tyres,
+};
 use retour::GenericDetour;
 
 use crate::{
     api,
     chassis::{
-        Axle, Candidate, Frame, PhysicsSettings, Recorder, Stock, SuspensionLine, WheelCall,
-        game_keeps_frame,
+        Axle, AxleDemand, Candidate, Frame, Ground, PhysicsSettings, Recorder, Stock,
+        SuspensionLine, TyreSetup, WheelCall, game_keeps_frame, speed_in_air,
     },
-    game::Automobile,
+    game::{Automobile, ColPoint},
     hooks,
 };
 
@@ -28,6 +31,14 @@ use crate::{
 const PER_SECOND: f64 = 50.0;
 /// The longest frame the game's own suspension takes into account, in time steps.
 const LONGEST_STEP: f32 = 3.0;
+/// `SURFACE_WHEELBASE`, what a wheel is made of to the game's grip table.
+const WHEEL_SURFACE: u8 = 60;
+/// The grip of a wheel on a dry road in that table.
+const ROAD_GRIP: f32 = 4.5;
+/// The adhesion group of road; those above it are loose ground.
+const ROAD_GROUP: u8 = 2;
+/// The wheel status of a burst tyre.
+const BURST: u8 = 1;
 
 const PROCESS_SUSPENSION: usize = 0x6AFB10;
 const PROCESS_CAR_WHEEL_PAIR: usize = 0x6A4EC0;
@@ -63,6 +74,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     recorder: Recorder::new(),
     described: None,
     active: None,
+    held: None,
     reported: None,
 });
 
@@ -75,6 +87,8 @@ struct State {
     described: Option<CarKey>,
     /// The car the physics is running this frame.
     active: Option<Active>,
+    /// The first axle's call of this frame, waiting for the second.
+    held: Option<PairCall>,
     /// The last car the log was told about, and why the physics left it to the game, if it did.
     reported: Option<(CarKey, Result<(), String>)>,
 }
@@ -93,6 +107,47 @@ struct Active {
     axes: Axes,
     /// The centre of mass from the car's position, in the world.
     centre: Vec3,
+    tyres: TyreSetup,
+    /// Each wheel's push into the ground, N.
+    loads: [f64; 4],
+}
+
+/// The arguments of one `ProcessCarWheelPair` call. The two pointers are kept as numbers: the
+/// game's arrays they point to live on until both calls have returned.
+#[derive(Clone, Copy)]
+struct PairCall {
+    left: i32,
+    right: i32,
+    steer: f32,
+    contact_speeds: usize,
+    contact_points: usize,
+    traction: f32,
+    acceleration: f32,
+    brake: f32,
+    front: u8,
+}
+
+impl PairCall {
+    fn demand(&self) -> AxleDemand {
+        AxleDemand {
+            steer: self.steer,
+            traction: self.traction,
+            acceleration: self.acceleration,
+            brake: self.brake,
+        }
+    }
+}
+
+/// What the wheel pair hook does with a call.
+enum Action {
+    /// Run the original with these arguments.
+    Original(PairCall),
+    /// Run it, then put right the turn it gave, from what the speeds were before.
+    Corrected(PairCall, Box<(Active, [f32; 3], [f32; 3])>),
+    /// Nothing: the tyres have done it, or will on the other axle's call.
+    Replaced,
+    /// The tyres failed: run the original for the held call and this one.
+    Both([PairCall; 2]),
 }
 
 fn state() -> MutexGuard<'static, State> {
@@ -184,60 +239,271 @@ unsafe extern "fastcall" fn wheel_pair_detour(
     let Some(hook) = WHEEL_PAIR.get() else {
         return;
     };
-    let (mut steer, mut traction, mut brake) = (steer, traction, brake);
-    let mut corrected = None;
-    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-        if !is_measured(car) {
-            return;
+    let given = PairCall {
+        left,
+        right,
+        steer,
+        contact_speeds: contact_speeds as usize,
+        contact_points: contact_points as usize,
+        traction,
+        acceleration,
+        brake,
+        front,
+    };
+    let original = |call: PairCall| {
+        // SAFETY: the arguments the game gave us in this frame, the steering, traction and
+        // brake possibly changed.
+        unsafe {
+            hook.call(
+                car,
+                edx,
+                call.left,
+                call.right,
+                call.steer,
+                call.contact_speeds as *const [[f32; 3]; 4],
+                call.contact_points as *const [[f32; 3]; 4],
+                call.traction,
+                call.acceleration,
+                call.brake,
+                call.front,
+            );
         }
-        let active = state()
-            .active
-            .filter(|active| active.car == car as usize && active.frame == api::frame_counter());
-        if let Some(active) = active {
-            traction *= active.tyre_scale;
-            brake *= active.tyre_scale;
-            // Below -100 the axle does not steer.
-            if front != 0 && steer > -100.0 {
+    };
+    let action = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `car` is the car the game is processing, and nothing holds a reference.
+        unsafe { wheel_pair(car, given) }
+    }))
+    .unwrap_or(Action::Original(given));
+    match action {
+        Action::Original(call) => original(call),
+        Action::Corrected(call, before) => {
+            original(call);
+            let (active, move_speed, turn_speed) = *before;
+            let _ = panic::catch_unwind(AssertUnwindSafe(|| {
                 // SAFETY: `car` is the live car the game is processing.
-                steer = unsafe { limit_steering(car, &active) };
-            }
-            // SAFETY: as above.
-            let vehicle = unsafe { &(*car).vehicle };
-            corrected = Some((active, vehicle.move_speed, vehicle.turn_speed));
+                unsafe {
+                    correct_turn(
+                        car,
+                        &active,
+                        [call.left, call.right],
+                        move_speed,
+                        turn_speed,
+                    );
+                }
+            }));
         }
-        state().recorder.wheel_call(
-            car as usize,
-            front != 0,
-            WheelCall {
-                steer,
-                traction,
-                acceleration,
-                brake,
-            },
-        );
-    }));
-    // SAFETY: the arguments the game gave us, three of them scaled or limited.
-    unsafe {
-        hook.call(
-            car,
-            edx,
-            left,
-            right,
-            steer,
-            contact_speeds,
-            contact_points,
-            traction,
-            acceleration,
-            brake,
-            front,
-        );
+        Action::Replaced => {}
+        Action::Both(calls) => calls.into_iter().for_each(original),
     }
-    if let Some((active, move_speed, turn_speed)) = corrected {
-        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `car` is the live car the game is processing.
-            unsafe { correct_turn(car, &active, [left, right], move_speed, turn_speed) };
-        }));
+}
+
+/// Decide what becomes of one wheel pair call, and do the tyres when both are in.
+///
+/// # Safety
+/// `car` must be the car the game is processing, or null, with no reference to it held.
+unsafe fn wheel_pair(car: *mut Automobile, mut call: PairCall) -> Action {
+    if !is_measured(car) {
+        return Action::Original(call);
     }
+    let active = state()
+        .active
+        .filter(|active| active.car == car as usize && active.frame == api::frame_counter());
+    if let Some(active) = &active {
+        // Below -100 the axle does not steer.
+        if call.front != 0 && call.steer > -100.0 {
+            // SAFETY: promised by the caller.
+            call.steer = unsafe { limit_steering(car, active) };
+        }
+    }
+    state().recorder.wheel_call(
+        car as usize,
+        call.front != 0,
+        WheelCall {
+            steer: call.steer,
+            traction: call.traction,
+            acceleration: call.acceleration,
+            brake: call.brake,
+        },
+    );
+    let Some(active) = active else {
+        state().held = None;
+        return Action::Original(call);
+    };
+    // SAFETY: promised by the caller.
+    let burnout = unsafe { (*car).doing_burnout } != 0;
+    if burnout {
+        state().held = None;
+        call.traction *= active.tyre_scale;
+        call.brake *= active.tyre_scale;
+        // SAFETY: promised by the caller.
+        let vehicle = unsafe { &(*car).vehicle };
+        let before = (active, vehicle.move_speed, vehicle.turn_speed);
+        return Action::Corrected(call, Box::new(before));
+    }
+
+    // The first axle's call waits for the second. The suspension hook drops a call left over
+    // from an earlier frame.
+    let held = state().held.take();
+    let Some(held) = held else {
+        state().held = Some(call);
+        return Action::Replaced;
+    };
+    let done = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: promised by the caller.
+        unsafe { run_tyres(car, &active, [held, call]) }
+    }))
+    .unwrap_or(false);
+    if done {
+        Action::Replaced
+    } else {
+        Action::Both([held, call])
+    }
+}
+
+/// Give all four wheels their forces for this frame, and leave the game's wheel states, spin in
+/// the air and tyre temperature as the original would. `false`, with nothing changed, if it
+/// cannot.
+///
+/// # Safety
+/// `car` must be the live car the game is processing, with no reference to it held.
+unsafe fn run_tyres(car: *mut Automobile, active: &Active, calls: [PairCall; 2]) -> bool {
+    let [front, rear] = match calls.map(|call| call.front != 0) {
+        [true, false] => calls,
+        [false, true] => [calls[1], calls[0]],
+        _ => return false,
+    };
+    let (front, rear) = (front.demand(), rear.demand());
+    let time_step = api::time_step();
+    // Written so that a NaN fails too.
+    let running = time_step > 0.0;
+    if !running {
+        return false;
+    }
+    // SAFETY: promised by the caller; this reference ends before anything is written.
+    let planned = unsafe {
+        let car = &*car;
+        let vehicle = &car.vehicle;
+        let Some(matrix) = vehicle.matrix.as_ref() else {
+            return false;
+        };
+        let position = vector(matrix.position);
+        let axes = Axes {
+            right: vector(matrix.right),
+            forward: vector(matrix.forward),
+            up: vector(matrix.up),
+        };
+        let body = Body {
+            mass: active.mass,
+            inertia: active.inertia,
+            axes,
+            velocity: vector(vehicle.move_speed) * PER_SECOND,
+            angular_velocity: vector(vehicle.turn_speed) * PER_SECOND,
+        };
+        let handbrake = vehicle.handbrake_on();
+        let tyres: [Option<Tyre>; 4] = std::array::from_fn(|i| {
+            if !(car.wheel_counts[i] > 0.0 && active.loads[i] > 0.0) {
+                return None;
+            }
+            let contact = &car.contacts[i];
+            let normal = vector(contact.normal).normalized().unwrap_or(axes.up);
+            let normal = if normal.dot(axes.up) < 0.0 {
+                -normal
+            } else {
+                normal
+            };
+            let straight = (axes.forward - normal * axes.forward.dot(normal)).normalized()?;
+            let to_left = normal.cross(straight);
+            let axle = if i % 2 == 0 { front } else { rear };
+            // Below -100 the axle does not steer.
+            let steer = if axle.steer > -100.0 {
+                f64::from(axle.steer)
+            } else {
+                0.0
+            };
+            let (sin, cos) = steer.sin_cos();
+            let entity = car.wheel_entity[i];
+            let ground_velocity = if entity.is_null() {
+                Vec3::ZERO
+            } else {
+                vector(api::speed_at(entity, car.wheel_entity_position[i])) * PER_SECOND
+            };
+            let demand = active.tyres.demand(
+                i,
+                axle,
+                Ground {
+                    surface: surface_grip(contact),
+                    wet: api::wet_multiplier(contact.surface_b),
+                    loose: api::adhesion_group(contact.surface_b) > ROAD_GROUP,
+                    damage: if car.wheel_status[i] == BURST {
+                        car.wheel_damage_effect
+                    } else {
+                        1.0
+                    },
+                    rear_temperature: car.tyre_temperature,
+                    gas_pedal: vehicle.gas_pedal,
+                    handbrake,
+                    time_step,
+                },
+            );
+            Some(Tyre {
+                arm: vector(contact.point) - position - active.centre,
+                forward: straight * cos + to_left * sin,
+                left: to_left * cos - straight * sin,
+                ground_velocity,
+                load: active.loads[i],
+                static_load: active.tyres.static_load[i],
+                grip: demand.grip,
+                sliding: active.tyres.sliding,
+                drive: demand.drive,
+                brake: demand.brake,
+                locked: demand.locked,
+            })
+        });
+        (body, tyres)
+    };
+    let (mut body, tyres) = planned;
+    let dt = f64::from(time_step.min(LONGEST_STEP)) / PER_SECOND;
+    let Some(states) = step_tyres(&mut body, &tyres, dt) else {
+        return false;
+    };
+    let speeds = |v: Vec3| [v.x, v.y, v.z].map(|c| (c / PER_SECOND) as f32);
+    let (move_speed, turn_speed) = (speeds(body.velocity), speeds(body.angular_velocity));
+    if !move_speed.iter().chain(&turn_speed).all(|v| v.is_finite()) {
+        return false;
+    }
+
+    // SAFETY: promised by the caller.
+    let car = unsafe { &mut *car };
+    car.vehicle.move_speed = move_speed;
+    car.vehicle.turn_speed = turn_speed;
+    let gas = car.vehicle.gas_pedal;
+    for i in 0..4 {
+        if tyres[i].is_some() {
+            car.wheel_states[i] = active.tyres.game_state(i, states[i], gas);
+        }
+        if car.wheel_counts[i] <= 0.0 {
+            let axle = if i % 2 == 0 { front } else { rear };
+            car.wheel_speed[i] = speed_in_air(
+                car.wheel_speed[i],
+                active.tyres.driven(i),
+                axle.acceleration,
+            );
+            car.wheel_rotation[i] += time_step * car.wheel_speed[i];
+        }
+    }
+    car.tyre_temperature = active.tyres.cooled(car.tyre_temperature, time_step);
+    true
+}
+
+/// The grip of what `contact` is on, against dry road.
+///
+/// # Safety
+/// `contact` must be a wheel's collision point in a live car.
+unsafe fn surface_grip(contact: &ColPoint) -> f32 {
+    let mut asked = *contact;
+    asked.surface_a = WHEEL_SURFACE;
+    // SAFETY: a whole `CColPoint`, as the game lays it out.
+    unsafe { api::adhesive_limit((&raw const asked).cast()) / ROAD_GRIP }
 }
 
 /// Run the physics' suspension on the player's car, if it takes it this frame. `false` leaves
@@ -246,7 +512,11 @@ unsafe extern "fastcall" fn wheel_pair_detour(
 /// # Safety
 /// `car` must be the live car the game is processing, with no reference to it held.
 unsafe fn simulate(car: *mut Automobile) -> bool {
-    state().active = None;
+    {
+        let mut state = state();
+        state.active = None;
+        state.held = None;
+    }
     // SAFETY: promised by the caller; the reference ends before anything is written.
     let plan = unsafe { plan(&*car, car as usize) };
     let Some((active, body, loads)) = plan else {
@@ -376,6 +646,8 @@ unsafe fn plan(car: &Automobile, address: usize) -> Option<(Active, Body, [f64; 
         inertia: setup.inertia,
         axes,
         centre,
+        tyres: setup.tyres,
+        loads,
     };
     Some((active, body, loads))
 }
@@ -546,6 +818,11 @@ unsafe fn stock(car: &Automobile) -> Result<Stock, String> {
         bias: handling.suspension_bias,
         turn_mass: vehicle.turn_mass,
         traction_multiplier: handling.traction_multiplier,
+        traction_bias: handling.traction_bias,
+        traction_loss: handling.traction_loss,
+        brake_bias: handling.brake_bias,
+        drive_type: handling.transmission.drive_type,
+        handling_flags: vehicle.handling_flags,
         lines,
         spring_length: car.spring_length,
         line_length: car.line_length,

@@ -250,6 +250,10 @@ On 2026-12-24, for the Sabre and the Stallion (`models = [475, 439]`), waiting f
 
 **Done when:** the user has driven it and confirmed the Sabre visibly leans, dives and squats, settles without bouncing, sits still when parked, does not tip over in normal driving, and is exactly stock with F9 or with `enabled = false`.
 
+### Driven
+
+On 2026-12-24 the user drove the Stallion: "for a first implementation it's really good. Not stiff enough and the car is barely controllable when turning." In the log all four wheels were skidding in nearly every turn: the stock tyres have no progressive slip, so step 2 is the fix for that. Tuned at the same time: spring frequency 1.3 to **1.8 Hz**, peak grip 13 to **16** `* traction_multiplier` (grip scale 0.47), `anti_roll` default 0 to **0.3**. The formulas and figures above and below are the first ones.
+
 **Stop here.** Tune `hz`, ζ, `grip` and `anti_roll` with the user. If it still feels wrong because motions are too fast, the next thing to try is reducing gravity for the player's car while it is on its wheels, by scaling `g` in the sub-steps and the matching push-back. That changes jumps, so ask first. If no tuning feels right, the project ends here and the drivetrain is untouched.
 
 ## Step 2: Tyres
@@ -268,6 +272,19 @@ Replace the original wheel pair function for supported cars.
 - **Burnout** (`m_bDoingBurnout`, `u8` at `0x86A`): call the original for that frame until step 3.
 
 **Tests:** the curve's peak, continuity and sliding value; force never exceeds `μN`; force always opposes slip; a parked car on a slope holds; steady cornering near the target acceleration; the same at 30 and 60 fps; more weight on the front gives understeer and more on the rear oversteer.
+
+### Built
+
+On 2026-12-24, waiting for a test drive. Where it differs from the list above:
+
+- **The second call does all four wheels**, the first only holds its arguments. Both steering angles are then known, whichever axle the game processes first. If the tyre step fails, both calls go to the original.
+- **One grip for both directions.** Instead of serving drive or brake first, a tyre asked for more than it has gives both ways in proportion. With throttle and brake on keys, serving them first left no sideways grip and the simulated car spun.
+- **The front lets go first:** front grip is 6 % under the handling's, rear 6 % over.
+- **Peak grip** is `16 * traction_multiplier / 20 * grip`.
+- The game's cheat and mode changes to traction are kept (the ratio of the `traction` argument to stock), as are its rear tyre temperature, its coasting brake with the pedal released, and rear wheels that steer.
+- A burnout frame runs the original with step 1's grip scale and turn correction.
+- The log line now has `slide`: the angle between where the car points and where it goes.
+- Not done here: tyre temperature from burnouts only decays (the burnout itself is the original's), and a burst tyre keeps its lower grip but loses the stock's random sideways tug.
 
 **Done when:** the user confirms the car slides progressively, can be caught with counter-steer, and holds still when parked. Compare the Uranus above 120 km/h with and without this: the stock tyre code is a suspect in its speed loss, but that is not proven.
 

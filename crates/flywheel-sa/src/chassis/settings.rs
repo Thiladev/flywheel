@@ -31,7 +31,7 @@ impl Default for PhysicsSettings {
             grip: 1.0,
             stiffness: 1.0,
             damping: 1.0,
-            anti_roll: 0.0,
+            anti_roll: 0.3,
         }
     }
 }
